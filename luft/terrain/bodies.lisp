@@ -41,10 +41,17 @@ box and fall through nothing they cannot see."
             (invoke-restart 'luft:treat-as-air))))
      ,@body))
 
+(defun collision-column-in-domain-p (solid x y)
+  (let ((domain (luft:fiber-store-domain solid)))
+    (and (<= 0 x) (< x (luft:world-domain-x-limit domain))
+         (<= 0 y) (< y (luft:world-domain-y-limit domain)))))
+
 (defun collision-cell-occupancy-bit (solid x y z)
-  "Read SOLID for gameplay under WITH-COLLISION-BOUNDARY."
-  (with-collision-boundary ()
-    (luft:fiber-store-cell-bit solid x y z)))
+  "Read SOLID for gameplay, keeping the side walls at every height."
+  (if (and (<= 0 z) (< z luft:+top-z+))
+      (with-collision-boundary ()
+        (luft:fiber-store-cell-bit solid x y z))
+      (if (collision-column-in-domain-p solid x y) 0 1)))
 
 (defun inspection-cell-bit (solid x y z)
   "Read SOLID for picking and inspection: everything unknown is air."
@@ -182,16 +189,18 @@ A stranger BODY already overlaps does not hold it, so it can walk out."
     (solid x y base-z &optional (height +body-default-height+)
                               (radius +body-default-radius+))
   "Whether the full body fits; touching a cell face is not penetration."
-  (with-collision-boundary ()
-    (loop for cell-x from (floor (+ (- x radius) +walking-collision-epsilon+))
-            below (ceiling (- (+ x radius) +walking-collision-epsilon+))
-          always
-          (loop for cell-y from (floor (+ (- y radius) +walking-collision-epsilon+))
-                  below (ceiling (- (+ y radius) +walking-collision-epsilon+))
-                always (luft:fiber-store-column-clear-p
-                        solid cell-x cell-y
-                        (floor (+ base-z +walking-collision-epsilon+))
-                        (ceiling (- (+ base-z height) +walking-collision-epsilon+)))))))
+  (let ((min-x (floor (+ (- x radius) +walking-collision-epsilon+)))
+        (min-y (floor (+ (- y radius) +walking-collision-epsilon+)))
+        (max-x (1- (ceiling (- (+ x radius) +walking-collision-epsilon+))))
+        (max-y (1- (ceiling (- (+ y radius) +walking-collision-epsilon+))))
+        (low (floor (+ base-z +walking-collision-epsilon+)))
+        (high (ceiling (- (+ base-z height) +walking-collision-epsilon+))))
+    (and (collision-column-in-domain-p solid min-x min-y)
+         (collision-column-in-domain-p solid max-x max-y)
+         (with-collision-boundary ()
+           (loop for cell-x from min-x to max-x always
+             (loop for cell-y from min-y to max-y always
+               (luft:fiber-store-column-clear-p solid cell-x cell-y low high)))))))
 
 (defun sweep-body-axis (solid position height radius axis amount)
   "Clip an axis displacement against every voxel crossed by the body's box.

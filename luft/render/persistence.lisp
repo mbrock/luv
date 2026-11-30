@@ -153,16 +153,26 @@ alone rather than applied to the wrong landscape."
               nil))))))
 
 (defun restore-luft-world-player (viewer description)
-  "Put VIEWER's player and camera where DESCRIPTION left them."
+  "Restore the player and camera, bringing escaped horizontal poses back inside."
   (let ((player (viewer-player viewer))
         (camera (viewer-camera viewer))
         (saved (getf description :player)))
     (when (and player saved (= 3 (length saved)) (every #'realp saved))
-      (let ((body (character-body player)))
+      (let* ((body (character-body player))
+             (source (viewer-source viewer))
+             (domain (and (typep source 'scene) (scene-domain source)))
+             (x (coerce (first saved) 'single-float))
+             (y (coerce (second saved) 'single-float))
+             (z (coerce (third saved) 'single-float)))
+        (when domain
+          ;; Keep the clipped coordinate from rounding through the wall.
+          (let ((radius (coerce (body-radius body) 'double-float))
+                (x-limit (luft:world-domain-x-limit domain))
+                (y-limit (luft:world-domain-y-limit domain)))
+            (setf x (max radius (min x (- x-limit radius)))
+                  y (max radius (min y (- y-limit radius))))))
         (dolist (position (list (body-position body) (body-previous-position body)))
-          (setf (vec3-x position) (coerce (first saved) 'single-float)
-                (vec3-y position) (coerce (second saved) 'single-float)
-                (vec3-z position) (coerce (third saved) 'single-float)))
+          (setf (vec3-x position) x (vec3-y position) y (vec3-z position) z))
         (setf (vec3-x (body-velocity body)) 0.0
               (vec3-y (body-velocity body)) 0.0
               (vec3-z (body-velocity body)) 0.0)

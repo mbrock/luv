@@ -1348,6 +1348,22 @@
       (true blocked)
       (true (< (abs (+ distance 0.2)) 1.0e-5)))))
 
+(define-test horizontal-world-walls-extend-beyond-voxel-heights
+  (let ((store (make-body-collision-fixture)))
+    (dolist (z (list -10.0 (+ luft:+top-z+ 10.0)))
+      (true (render::body-clear-at-p store 0.5 10.5 z))
+      (true (not (render::body-clear-at-p store 0.1 10.5 z)))
+      (dolist (axis '(:x :y))
+        (dolist (direction '(-1 1))
+          (let* ((edge (if (minusp direction) 0.5 255.5))
+                 (position (if (eq axis :x)
+                               (make-vec3 edge 10.5 z)
+                               (make-vec3 10.5 edge z))))
+            (multiple-value-bind (travel blocked-p)
+                (render::sweep-body-axis store position 1.8 0.3 axis direction)
+              (true blocked-p)
+              (true (< (abs (- travel (* direction 0.2))) 1.0e-5)))))))))
+
 (define-test walking-body-sweeps-both-directions-on-every-axis
   (dolist (axis '(:x :y :z))
     (dolist (sign '(-1 1))

@@ -164,6 +164,23 @@
       (true (< (abs (- ground (vec3-z position))) 0.01)
             "walking again falls back to the ground"))))
 
+(define-test restoring-an-escaped-player-preserves-flight-and-returns-it-to-the-map
+  (let* ((scene (world:make-authored-world-streaming-scene))
+         (player (render::make-scene-walking-character scene))
+         (viewer (make-instance 'render:game-host :source scene :player player))
+         (body (render::character-body player))
+         (position (render::body-position body))
+         (y-limit (luft:world-domain-y-limit (render::scene-domain scene)))
+         (altitude (+ luft:+top-z+ 100.0)))
+    (render::restore-luft-world-player
+     viewer (list :player (list 100.5 (+ y-limit 1.0) altitude) :flying-p t))
+    (true (= 100.5 (vec3-x position)))
+    (true (<= (+ (vec3-y position) (render::body-radius body)) y-limit))
+    (true (> (vec3-y position) (1- y-limit)))
+    (true (= altitude (vec3-z position)))
+    (true (render::character-flying-p player))
+    (true (equalp position (render::body-previous-position body)))))
+
 (define-test luft-world-saves-replay-their-edits-into-a-fresh-source
   (let* ((pathname (uiop:with-temporary-file (:pathname path :keep t) path))
          (description
