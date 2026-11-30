@@ -54,19 +54,25 @@ Cancel interior triangle edges, retaining concave joins as well as bevels."
                            collect (+ value (ldb (byte 1 axis) corner))))
              (site (apply #'luft:make-site domain
                           (append anchor (list luft:+vertex-extent+ 1))))
-             (star (luft:site-star-occupancy-mask
-                    domain site
-                    (lambda (x y z)
-                      ;; Meshing treats fixtures as air, though picking and
-                      ;; walking still see their solid cells.
-                      (if (zerop (terrain:inspection-cell-bit solid x y z)) 0
-                          (let ((placement
-                                  (terrain:scene-material-placement-at
-                                   scene (luft:make-site domain x y z luft:+cell-extent+ 1))))
-                            (if (and placement
-                                     (not (eq :none (terrain:material-kind-body
-                                                    (terrain:material-placement-kind placement)))))
-                                0 1)))))))
+             (star
+               ;; An edge vertex's star includes cells beyond the mesh domain.
+               (handler-bind ((luft:outside-domain
+                                (lambda (condition)
+                                  (declare (ignore condition))
+                                  (invoke-restart 'luft:treat-as-air))))
+                 (luft:site-star-occupancy-mask
+                  domain site
+                  (lambda (x y z)
+                    ;; Meshing treats fixtures as air, though picking and
+                    ;; walking still see their solid cells.
+                    (if (zerop (terrain:inspection-cell-bit solid x y z)) 0
+                        (let ((placement
+                                (terrain:scene-material-placement-at
+                                 scene (luft:make-site domain x y z luft:+cell-extent+ 1))))
+                          (if (and placement
+                                   (not (eq :none (terrain:material-kind-body
+                                                  (terrain:material-placement-kind placement)))))
+                              0 1))))))))
         (dolist (triangle (if render::*terrain-bevels-p*
                              (luft:star-atlas-owned-triangles star)
                              (luft:star-atlas-flat-owned-triangles star)))

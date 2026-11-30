@@ -245,6 +245,23 @@
           (is = 3 (length (host::world-agents world)))
           (is equal saved (host::agent-inhabitant-descriptions world saved)))))))
 
+(define-test targeting-a-map-edge-block-draws-its-outline
+  (let* ((placement (game:block-placement luvcraft::*red-wool-block*))
+         (builder (terrain:make-scene-builder
+                   :horizontal-bits 4
+                   :material-vocabulary (game:luvcraft-palette-vocabulary game:*luvcraft-palette*))))
+    (terrain:scene-builder-cell builder 8 15 7 :material placement)
+    (let* ((scene (terrain:finish-scene-builder builder :voxel-light-propagation-p nil))
+           (domain (terrain:scene-domain scene))
+           (cell (luft:make-site domain 8 15 7 luft:+cell-extent+ 1))
+           (face (luft:make-site domain 8 15 8 luft:+xy-face-extent+ 1)))
+      (dolist (bevels '(nil t))
+        (let* ((render::*terrain-bevels-p* bevels)
+               (boundary (host::target-face-boundary scene face cell)))
+          (is = 4 (length boundary))
+          (dolist (point boundary)
+            (is = 8 (v:vec3-z point))))))))
+
 (define-test mining-at-the-crosshair-emits-material-tinted-fragments-only-on-success
   (let* ((block luvcraft::*red-wool-block*)
          (placement (game:block-placement block))
