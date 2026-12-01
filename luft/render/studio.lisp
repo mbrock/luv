@@ -1047,6 +1047,26 @@ look to the camera's, which the view turns directly."
         (record-input-frame (viewer-input-tape viewer) frame))
       (apply-viewer-input-frame viewer frame))))
 
+(defun recover-viewer-player-from-void (viewer)
+  "Return a player below a streamed world to its surface before drawing."
+  (when-let ((player (viewer-player viewer)))
+    (let* ((body (character-body player))
+           (position (body-position body))
+           (source (viewer-source viewer)))
+      (when (and (minusp (vec3-z position)) (typep source 'streaming-scene)
+                 (streaming-scene-source source))
+        (let ((description (list :player (list (vec3-x position) (vec3-y position)
+                                               (vec3-z position)))))
+          (unfocus-viewer viewer)
+          (clear-viewer-controls viewer)
+          (cancel-character-route player)
+          (setf (viewer-pending-flight-p viewer) nil
+                (viewer-focus-camera-origin viewer) nil)
+          (restore-luft-world-player viewer description)
+          (luft.terrain::reset-body-interpolation body)
+          (when-let ((renderer (viewer-renderer viewer)))
+            (setf (renderer-history-valid-p renderer) nil)))))))
+
 (defun advance-viewer-world (viewer timestamp)
   "Advance the whole world, even without a player, steering the player by one
 input frame per tick."
@@ -1073,6 +1093,7 @@ input frame per tick."
             simulation dt :before-tick (lambda (tick)
                                          (declare (ignore tick))
                                          (steer-viewer-player viewer)))))
+    (recover-viewer-player-from-void viewer)
     (advance-viewer-game viewer dt)
     (dolist (overlay (copy-list (viewer-overlays viewer)))
       (advance-viewer-overlay overlay viewer dt))

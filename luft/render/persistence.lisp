@@ -152,8 +152,28 @@ alone rather than applied to the wrong landscape."
                     pathname)
               nil))))))
 
+(defun void-recovery-position (scene body x y)
+  "Return a nearby clear surface in published collision terrain, or the world spawn."
+  (let ((solid (scene-solid scene))
+        (center-x (floor x))
+        (center-y (floor y)))
+    (dotimes (radius 9)
+      (loop for dx from (- radius) to radius do
+        (loop for dy from (- radius) to radius
+              for cell-x = (+ center-x dx)
+              for cell-y = (+ center-y dy)
+              when (and (= radius (max (abs dx) (abs dy)))
+                        (scene-collision-resident-p scene cell-x cell-y))
+                do (let ((top (luft:fiber-store-highest-cell-below
+                               solid cell-x cell-y luft:+top-z+)))
+                     (when (and top (body-standable-cell-p body scene cell-x cell-y (1+ top)))
+                       (return-from void-recovery-position
+                         (values (+ cell-x 0.5) (+ cell-y 0.5) (1+ top)))))))))
+  (multiple-value-bind (sx sy sz) (world-source-spawn (streaming-scene-source scene))
+    (values (+ sx 0.5) (+ sy 0.5) sz)))
+
 (defun restore-luft-world-player (viewer description)
-  "Restore the player and camera, bringing escaped horizontal poses back inside."
+  "Restore the player and camera, bringing escaped poses back inside."
   (let ((player (viewer-player viewer))
         (camera (viewer-camera viewer))
         (saved (getf description :player)))
@@ -163,7 +183,8 @@ alone rather than applied to the wrong landscape."
              (domain (and (typep source 'scene) (scene-domain source)))
              (x (coerce (first saved) 'single-float))
              (y (coerce (second saved) 'single-float))
-             (z (coerce (third saved) 'single-float)))
+             (z (coerce (third saved) 'single-float))
+             (flying-p (getf description :flying-p)))
         (when domain
           ;; Keep the clipped coordinate from rounding through the wall.
           (let ((radius (coerce (body-radius body) 'double-float))
@@ -171,12 +192,16 @@ alone rather than applied to the wrong landscape."
                 (y-limit (luft:world-domain-y-limit domain)))
             (setf x (max radius (min x (- x-limit radius)))
                   y (max radius (min y (- y-limit radius))))))
+        (when (and (minusp z) (typep source 'streaming-scene)
+                   (streaming-scene-source source))
+          (multiple-value-setq (x y z) (void-recovery-position source body x y))
+          (setf flying-p nil))
         (dolist (position (list (body-position body) (body-previous-position body)))
           (setf (vec3-x position) x (vec3-y position) y (vec3-z position) z))
         (setf (vec3-x (body-velocity body)) 0.0
               (vec3-y (body-velocity body)) 0.0
               (vec3-z (body-velocity body)) 0.0)
-        (set-character-flying player (getf description :flying-p))))
+        (set-character-flying player flying-p)))
     (when (realp (getf description :yaw))
       (setf (camera-yaw camera) (coerce (getf description :yaw) 'single-float)))
     (when (realp (getf description :pitch))

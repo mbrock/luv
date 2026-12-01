@@ -181,6 +181,17 @@
     (true (render::character-flying-p player))
     (true (equalp position (render::body-previous-position body)))))
 
+(define-test restoring-a-player-saved-below-an-unloaded-world-uses-its-spawn
+  (let* ((scene (world:make-authored-world-streaming-scene))
+         (player (render::make-scene-walking-character scene))
+         (viewer (make-instance 'render:game-host :source scene :player player))
+         (position (render::body-position (render:character-body player)))
+         (spawn (list (vec3-x position) (vec3-y position) (vec3-z position))))
+    (render::restore-luft-world-player
+     viewer '(:player (100.5 140.5 -900.0) :flying-p t))
+    (true (every #'= spawn (list (vec3-x position) (vec3-y position) (vec3-z position))))
+    (true (not (render::character-flying-p player)))))
+
 (define-test luft-world-saves-replay-their-edits-into-a-fresh-source
   (let* ((pathname (uiop:with-temporary-file (:pathname path :keep t) path))
          (description

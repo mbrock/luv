@@ -514,6 +514,37 @@ The player is format 1's RESUME, or a players-table RECORD."
         (assert (typep (render:viewer-player viewer) 'host::luvcraft-character))
         viewer))))
 
+(define-test falling-through-a-mined-shaft-returns-the-player-to-solid-ground
+  (let* ((block-world (luvcraft:make-empty-little-block-world :chunk-height 16))
+         (scene (hollow-walk-test-scene block-world))
+         (player (terrain:make-walking-character :position (v:make-vec3 1040.5 1040.5 0.01)))
+         (viewer (make-instance 'host:luvcraft-viewer :source scene
+                                :luvcraft-world block-world :player player))
+         (body (terrain:character-body player))
+         (solid (terrain:scene-solid scene)))
+    ;; A fully mined column has no floor within the world's voxel range.
+    (loop for z below 16
+          when (= 1 (luft:fiber-store-cell-bit solid 1040 1040 z))
+            do (luft:fiber-store-edit-cell solid 1040 1040 z 0))
+    (dolist (flying-p '(nil t))
+      (render::restore-luft-world-player
+       viewer (list :player '(1040.5 1040.5 0.01) :flying-p flying-p))
+      (when flying-p (render::set-viewer-control viewer :down t))
+      (setf (v:vec3-z (terrain:body-velocity body)) -7.0
+            (render::viewer-last-timestamp viewer) 0.0d0)
+      (render::advance-viewer-world viewer 1/120)
+      (let* ((position (terrain:body-position body))
+             (x (floor (v:vec3-x position)))
+             (y (floor (v:vec3-y position)))
+             (z (v:vec3-z position)))
+        (is = 1 (max (abs (- x 1040)) (abs (- y 1040))))
+        (true (plusp z))
+        (true (terrain:body-standable-cell-p body scene x y (floor z)))
+        (is eq player (render:viewer-player viewer))
+        (true (not (terrain:character-flying-p player)))
+        (true (not (render::viewer-control-active-p viewer :down)))
+        (is = 0 (v:vec3-z (terrain:body-velocity body)))))))
+
 (define-test companion-powers-follow-their-kind-and-keep-live-lisp-solo
   (let* ((viewer (make-instance 'host:luvcraft-viewer
                                 :source (luft.world:make-mountain-sanctuary-scene)))
