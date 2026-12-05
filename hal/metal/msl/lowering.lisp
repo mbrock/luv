@@ -1674,6 +1674,10 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
 (defun render-msl-document (document)
   (with-output-to-string (stream)
     (format stream "#include <metal_stdlib>~%~%using namespace metal;~%")
+    (when (eq (shader:shader-specification-math-mode
+               (msl-document-specification document))
+              :precise)
+      (format stream "~%#pragma clang fp contract(off)~%"))
     (dolist (declaration (msl-document-declarations document))
       (terpri stream)
       (write-msl-declaration declaration stream))

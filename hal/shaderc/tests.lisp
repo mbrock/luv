@@ -1126,6 +1126,7 @@ bind COMPILED to it, and run BODY."
                        :spir-v (compute-loops-and-clz)))))
     (true (search "\"precise_math\": true" json))
     (true (search ".precise_math = true," header))
+    (true (search "#pragma clang fp contract(off)" msl))
     (true (search "clz(" msl))
     (true (search "while (" msl))
     (true (search "else {" msl))
