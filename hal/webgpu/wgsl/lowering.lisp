@@ -61,7 +61,20 @@ defaults.  Other source values retain the native folded-literal semantics."))
 
 (defclass wgsl-if-statement ()
   ((condition :initarg :condition :reader wgsl-if-statement-condition)
-   (statements :initarg :statements :reader wgsl-if-statement-statements)))
+   (statements :initarg :statements :reader wgsl-if-statement-statements)
+   (else-statements
+    :initarg :else-statements :initform nil
+    :reader wgsl-if-statement-else-statements)))
+
+(defclass wgsl-while-statement ()
+  ((condition :initarg :condition :reader wgsl-while-statement-condition)
+   (condition-pending
+    :initarg :condition-pending :initform nil
+    :reader wgsl-while-statement-condition-pending)
+   (infinite-p
+    :initarg :infinite-p :initform nil
+    :reader wgsl-while-statement-infinite-p)
+   (statements :initarg :statements :reader wgsl-while-statement-statements)))
 
 (defclass wgsl-conditional-value-statement ()
   ((type :initarg :type :reader wgsl-conditional-value-type)
@@ -997,6 +1010,9 @@ Parent values remain visible; names and provenance stay document-wide."
   (shift shader:shift-left "<<")
   (shift shader:shift-right ">>"))
 
+(define-wgsl-operator shader:count-leading-zeros (context expression)
+  (lower-wgsl-function-call context expression "countLeadingZeros"))
+
 (define-wgsl-operator shader:bit-cast (context expression)
   (note-wgsl-occurrence
    context expression
@@ -1356,17 +1372,99 @@ handle), and its type."
 (defmethod lower-wgsl-statement
     ((context wgsl-lowering-context)
      (statement shader:shader-conditional-statement))
-  (let ((condition
-          (lower-wgsl-expression
-           context (shader:shader-conditional-statement-condition statement))))
+  (let* ((condition
+           (lower-wgsl-expression
+            context (shader:shader-conditional-statement-condition statement)))
+         (pending (drain-wgsl-pending-statements context))
+         (outer (wgsl-context-function-call-results context))
+         (then-stmts nil)
+         (else-stmts nil))
+    (unwind-protect
+         (progn
+           (setf (slot-value context 'function-call-results)
+                 (alexandria:copy-hash-table outer)
+                 then-stmts
+                 (mapcan (lambda (child) (lower-wgsl-statement context child))
+                         (shader:shader-conditional-statement-statements
+                          statement)))
+           (when (shader:shader-conditional-statement-else-statements statement)
+             (setf (slot-value context 'function-call-results)
+                   (alexandria:copy-hash-table outer)
+                   else-stmts
+                   (mapcan (lambda (child) (lower-wgsl-statement context child))
+                           (shader:shader-conditional-statement-else-statements
+                            statement)))))
+      (setf (slot-value context 'function-call-results) outer))
     (append
-     (drain-wgsl-pending-statements context)
+     pending
      (list
       (make-instance
        'wgsl-if-statement :condition condition
-       :statements
-       (mapcan (lambda (child) (lower-wgsl-statement context child))
-               (shader:shader-conditional-statement-statements statement)))))))
+       :statements then-stmts
+       :else-statements else-stmts)))))
+
+(defmethod lower-wgsl-statement
+    ((context wgsl-lowering-context)
+     (statement shader:shader-var-block-statement))
+  (nconc
+   (loop for var in (shader:shader-var-block-statement-vars statement)
+         nconc
+         (let* ((initial (shader:shader-mutable-var-initial var))
+                (value (lower-wgsl-expression context initial))
+                (pending (drain-wgsl-pending-statements context))
+                (name (declare-wgsl-name
+                       context (wgsl-identifier (shader:shader-object-name var)))))
+           (setf (gethash var (wgsl-context-references context)) name)
+           (append pending
+                   (list (wgsl-line "var ~A: ~A = ~A;"
+                                    name
+                                    (wgsl-type-name
+                                     (shader:shader-declaration-type var)
+                                     (shader:shader-object-source-form var))
+                                    (wgsl-occurrence-text value))))))
+   (mapcan (lambda (child) (lower-wgsl-statement context child))
+           (shader:shader-var-block-statement-statements statement))))
+
+(defmethod lower-wgsl-statement
+    ((context wgsl-lowering-context) (statement shader:shader-var-assign))
+  (let* ((var (shader:shader-var-assign-var statement))
+         (name (gethash var (wgsl-context-references context)))
+         (value (lower-wgsl-expression
+                 context (shader:shader-var-assign-value statement)))
+         (pending (drain-wgsl-pending-statements context)))
+    (append pending
+            (list (wgsl-line "~A = ~A;" name (wgsl-occurrence-text value))))))
+
+(defmethod lower-wgsl-statement
+    ((context wgsl-lowering-context) (statement shader:shader-while-statement))
+  (let* ((cond-expr (shader:shader-while-statement-condition statement))
+         (infinite-p (and (typep cond-expr 'shader:shader-literal)
+                          (eq t (shader:shader-literal-value cond-expr))))
+         (outer (wgsl-context-function-call-results context))
+         (condition nil)
+         (cond-pending nil)
+         (body nil))
+    (unwind-protect
+         (progn
+           (setf (slot-value context 'function-call-results)
+                 (alexandria:copy-hash-table outer))
+           (unless infinite-p
+             (setf condition (lower-wgsl-expression context cond-expr)
+                   cond-pending (drain-wgsl-pending-statements context)))
+           (setf body
+                 (mapcan (lambda (child) (lower-wgsl-statement context child))
+                         (shader:shader-while-statement-statements statement))))
+      (setf (slot-value context 'function-call-results) outer))
+    (list (make-instance 'wgsl-while-statement
+                         :condition condition
+                         :condition-pending cond-pending
+                         :infinite-p infinite-p
+                         :statements body))))
+
+(defmethod lower-wgsl-statement
+    ((context wgsl-lowering-context) (statement shader:shader-break-statement))
+  (declare (ignore context))
+  (list (wgsl-line "break;")))
 
 (defmethod lower-wgsl-statement
     ((context wgsl-lowering-context) (statement shader:shader-block-statement))
@@ -1432,6 +1530,42 @@ handle), and its type."
   (let ((*wgsl-statement-indentation* (1+ *wgsl-statement-indentation*)))
     (dolist (child (wgsl-if-statement-statements statement))
       (write-wgsl-statement-form child stream)))
+  (if (wgsl-if-statement-else-statements statement)
+      (progn
+        (write-wgsl-indent stream)
+        (format stream "} else {~%")
+        (let ((*wgsl-statement-indentation* (1+ *wgsl-statement-indentation*)))
+          (dolist (child (wgsl-if-statement-else-statements statement))
+            (write-wgsl-statement-form child stream)))
+        (write-wgsl-indent stream)
+        (format stream "}~%"))
+      (progn
+        (write-wgsl-indent stream)
+        (format stream "}~%"))))
+
+(defmethod write-wgsl-statement-form ((statement wgsl-while-statement) stream)
+  (write-wgsl-indent stream)
+  (let ((pending (wgsl-while-statement-condition-pending statement))
+        (infinite (wgsl-while-statement-infinite-p statement))
+        (cond-text (and (wgsl-while-statement-condition statement)
+                        (wgsl-occurrence-text
+                         (wgsl-while-statement-condition statement)))))
+    (cond
+      ((or infinite pending)
+       (format stream "loop {~%")
+       (let ((*wgsl-statement-indentation* (1+ *wgsl-statement-indentation*)))
+         (dolist (child pending)
+           (write-wgsl-statement-form child stream))
+         (unless infinite
+           (write-wgsl-indent stream)
+           (format stream "if (!(~A)) { break; }~%" cond-text))
+         (dolist (child (wgsl-while-statement-statements statement))
+           (write-wgsl-statement-form child stream))))
+      (t
+       (format stream "while (~A) {~%" cond-text)
+       (let ((*wgsl-statement-indentation* (1+ *wgsl-statement-indentation*)))
+         (dolist (child (wgsl-while-statement-statements statement))
+           (write-wgsl-statement-form child stream))))))
   (write-wgsl-indent stream)
   (format stream "}~%"))
 

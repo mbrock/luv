@@ -344,6 +344,68 @@ the remaining operand texts of a sampling EXPRESSION."
                  (shader:shader-block-statement-statements statement))))
 
 (defmethod lower-hlsl-statement
+    ((context hlsl-lowering-context)
+     (statement shader:shader-var-block-statement))
+  (nconc
+   (loop for var in (shader:shader-var-block-statement-vars statement)
+         nconc
+         (let* ((initial (shader:shader-mutable-var-initial var))
+                (name (hlsl-local-name
+                       context (hlsl-identifier (shader:shader-object-name var))
+                       t))
+                (value (lower-hlsl-expression context initial))
+                (pending (drain-hlsl-pending-statements context)))
+           (setf (gethash var (hlsl-context-references context)) name)
+           (append pending
+                   (list (hlsl-line var "~A ~A = ~A;"
+                                    (hlsl-type-name (shader:shader-declaration-type var))
+                                    name (hlsl-text value))))))
+   (mapcan (lambda (child) (lower-hlsl-statement context child))
+           (shader:shader-var-block-statement-statements statement))))
+
+(defmethod lower-hlsl-statement
+    ((context hlsl-lowering-context) (statement shader:shader-var-assign))
+  (let* ((var (shader:shader-var-assign-var statement))
+         (name (gethash var (hlsl-context-references context)))
+         (value (lower-hlsl-expression
+                 context (shader:shader-var-assign-value statement)))
+         (pending (drain-hlsl-pending-statements context)))
+    (append pending
+            (list (hlsl-line statement "~A = ~A;" name (hlsl-text value))))))
+
+(defmethod lower-hlsl-statement
+    ((context hlsl-lowering-context) (statement shader:shader-while-statement))
+  (let* ((cond-expr (shader:shader-while-statement-condition statement))
+         (infinite-p (and (typep cond-expr 'shader:shader-literal)
+                          (eq t (shader:shader-literal-value cond-expr))))
+         (outer (hlsl-context-function-call-results context))
+         (condition nil)
+         (cond-pending nil)
+         (body nil))
+    (unwind-protect
+         (progn
+           (setf (slot-value context 'function-call-results)
+                 (alexandria:copy-hash-table outer))
+           (unless infinite-p
+             (setf condition (lower-hlsl-expression context cond-expr)
+                   cond-pending (drain-hlsl-pending-statements context)))
+           (setf body
+                 (mapcan (lambda (child) (lower-hlsl-statement context child))
+                         (shader:shader-while-statement-statements statement))))
+      (setf (slot-value context 'function-call-results) outer))
+    (list (make-instance 'hlsl-while-statement
+                         :condition condition
+                         :condition-pending cond-pending
+                         :infinite-p infinite-p
+                         :statements body
+                         :origin statement))))
+
+(defmethod lower-hlsl-statement
+    ((context hlsl-lowering-context) (statement shader:shader-break-statement))
+  (declare (ignore context))
+  (list (hlsl-line statement "break;")))
+
+(defmethod lower-hlsl-statement
     ((context hlsl-lowering-context) (statement shader:shader-discard))
   (declare (ignore context))
   (list (hlsl-line statement "discard;")))

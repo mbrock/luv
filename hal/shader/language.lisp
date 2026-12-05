@@ -900,7 +900,49 @@ lexical bindings and result lower exactly as an inlined function's do."))
     :reader shader-conditional-statement-condition)
    (statements
     :initarg :statements
-    :reader shader-conditional-statement-statements)))
+    :reader shader-conditional-statement-statements)
+   (else-statements
+    :initarg :else-statements
+    :initform nil
+    :reader shader-conditional-statement-else-statements)))
+
+(defclass shader-mutable-var (shader-variable-declaration)
+  ((initial
+    :initarg :initial
+    :reader shader-mutable-var-initial))
+  (:documentation
+   "A statement-scoped mutable local variable declared by LET-VARS."))
+
+(defclass shader-var-block-statement (shader-statement)
+  ((vars
+    :initarg :vars
+    :reader shader-var-block-statement-vars)
+   (statements
+    :initarg :statements
+    :reader shader-var-block-statement-statements))
+  (:documentation
+   "A statement-level LET-VARS declaring mutable local variables for its body."))
+
+(defclass shader-var-assign (shader-statement)
+  ((var
+    :initarg :var
+    :reader shader-var-assign-var)
+   (value
+    :initarg :value
+    :reader shader-var-assign-value))
+  (:documentation "An assignment (SET-VAR NAME VALUE) to a mutable local."))
+
+(defclass shader-while-statement (shader-statement)
+  ((condition
+    :initarg :condition
+    :reader shader-while-statement-condition)
+   (statements
+    :initarg :statements
+    :reader shader-while-statement-statements))
+  (:documentation "A structured statement loop (WHILE CONDITION BODY...)."))
+
+(defclass shader-break-statement (shader-statement) ()
+  (:documentation "Exit the innermost enclosing WHILE statement."))
 
 (defclass shader-mesh-output-counts (shader-statement)
   ((vertex-count
@@ -1108,6 +1150,11 @@ ordering also covers storage buffers and storage textures."))
     :initform nil
     :reader shader-specification-shared-arrays
     :documentation "A compute stage's workgroup arrays, from its :SHARED.")
+   (math-mode
+    :initarg :math-mode
+    :initform :default
+    :reader shader-specification-math-mode
+    :documentation ":DEFAULT or :PRECISE (no FMA contraction, strict IEEE-754).")
    (task-payload
     :initarg :task-payload
     :initform nil
@@ -1288,8 +1335,28 @@ ordering also covers storage buffers and storage textures."))
 (defmethod shader-statement-expressions
     ((statement shader-conditional-statement))
   (cons (shader-conditional-statement-condition statement)
+        (append (mapcan #'shader-statement-expressions
+                        (shader-conditional-statement-statements statement))
+                (mapcan #'shader-statement-expressions
+                        (shader-conditional-statement-else-statements statement)))))
+
+(defmethod shader-statement-expressions ((statement shader-var-block-statement))
+  (append (mapcar #'shader-mutable-var-initial
+                  (shader-var-block-statement-vars statement))
+          (mapcan #'shader-statement-expressions
+                  (shader-var-block-statement-statements statement))))
+
+(defmethod shader-statement-expressions ((statement shader-var-assign))
+  (list (shader-var-assign-value statement)))
+
+(defmethod shader-statement-expressions ((statement shader-while-statement))
+  (cons (shader-while-statement-condition statement)
         (mapcan #'shader-statement-expressions
-                (shader-conditional-statement-statements statement))))
+                (shader-while-statement-statements statement))))
+
+(defmethod shader-statement-expressions ((statement shader-break-statement))
+  (declare (ignore statement))
+  nil)
 
 (defmethod shader-statement-expressions
     ((statement shader-mesh-output-counts))
@@ -1355,10 +1422,17 @@ ordering also covers storage buffers and storage textures."))
 
 (defmethod shader-statement-children
     ((statement shader-conditional-statement))
-  (shader-conditional-statement-statements statement))
+  (append (shader-conditional-statement-statements statement)
+          (shader-conditional-statement-else-statements statement)))
 
 (defmethod shader-statement-children ((statement shader-block-statement))
   (shader-block-statement-statements statement))
+
+(defmethod shader-statement-children ((statement shader-var-block-statement))
+  (shader-var-block-statement-statements statement))
+
+(defmethod shader-statement-children ((statement shader-while-statement))
+  (shader-while-statement-statements statement))
 
 (defun shader-specification-expressions (specification)
   "Return the expression graph in source order, without duplicate objects."
@@ -2318,6 +2392,8 @@ one boolean scalar fills every component.")
   "(SHIFT-LEFT VALUE COUNT): shift left by a run-time integer count.")
 (define-shader-operator shift-right
   "(SHIFT-RIGHT VALUE COUNT): arithmetic for signed values, else logical.")
+(define-shader-operator count-leading-zeros
+  "(COUNT-LEADING-ZEROS VALUE): leading zero bits of a 32-bit unsigned scalar or vector.")
 (define-shader-operator bit-cast
   "(BIT-CAST TYPE VALUE): reinterpret VALUE's 32-bit components as TYPE.")
 
@@ -2431,6 +2507,16 @@ one boolean scalar fills every component.")
     ((operator (eql 'shift-right)) operands source-form)
   (infer-shift-type operands source-form))
 
+(defmethod infer-shader-call-type
+    ((operator (eql 'count-leading-zeros)) operands source-form)
+  (require-shader-types
+   (lambda (types)
+     (and (= 1 (length types))
+          (eq :uint (shader-type-scalar-kind (first types)))
+          (eql 32 (shader-type-bit-width (first types)))))
+   operands source-form :invalid-count-leading-zeros)
+  (shader-expression-type (first operands)))
+
 (defmethod parse-shader-operator-call ((operator (eql 'ash)) form environment)
   "Parse (ASH VALUE COUNT) with COUNT a constant integer, kept as the call's
 parameter: its sign chooses the direction at compile time."
@@ -2491,7 +2577,7 @@ parameter: its sign chooses the direction at compile time."
                             (declare (ignore operator operands source-form))
                             nil))))))
   (raw and or not any all logand logior logxor lognot shift-left shift-right
-       int ivec2 ivec3 ivec4 bvec2 bvec3 bvec4))
+       count-leading-zeros int ivec2 ivec3 ivec4 bvec2 bvec3 bvec4))
 
 (defmethod infer-shader-call-quantity-specification
     ((operator (eql '/=)) operands source-form)
@@ -4696,6 +4782,38 @@ NIL leaves the character to the named definition; T is the historical
              (cddr form))
      :source-form form)))
 
+(defmethod parse-shader-statement
+    ((operator (eql 'if)) stage form environment context)
+  (declare (ignore operator))
+  (unless (<= 3 (length form) 4)
+    (error 'shader-language-error
+           :form form :reason :shader-if-statement-arity))
+  (let ((condition (parse-shader-expression (second form) environment)))
+    (unless (shader-type= :bool (shader-expression-type condition))
+      (error 'shader-language-error
+             :form form :reason :shader-if-condition-type))
+    (make-instance
+     'shader-conditional-statement
+     :condition condition
+     :statements (list (parse-shader-statement-form
+                        (third form) stage environment context))
+     :else-statements (when (= (length form) 4)
+                        (list (parse-shader-statement-form
+                               (fourth form) stage environment context)))
+     :source-form form)))
+
+(defmethod parse-shader-statement
+    ((operator (eql 'progn)) stage form environment context)
+  (declare (ignore operator))
+  (make-instance
+   'shader-block-statement
+   :bindings nil
+   :statements
+   (mapcar (lambda (statement)
+             (parse-shader-statement-form statement stage environment context))
+           (rest form))
+   :source-form form))
+
 (defun parse-shader-statement-form (form stage environment context)
   (unless (and (consp form) (symbolp (first form)))
     (error 'shader-language-error
@@ -4774,12 +4892,14 @@ evaluate work which the condition excludes."
                  (shader-conditional-statement
                   (visit (shader-conditional-statement-condition statement)
                          hoist-p)
-                  (dolist (child
-                           (shader-conditional-statement-statements statement))
+                  (dolist (child (shader-statement-children statement))
                     (visit-statement child nil)))
-                 ;; A statement-level LET* owns its bindings and statements
-                 ;; at its own place in the sequence, like a conditional arm.
-                 (shader-block-statement nil)
+                 ;; Statement-level LET*, LET-VARS, SET-VAR, WHILE, and BREAK
+                 ;; stay sequenced at their own positions, like conditional arms.
+                 ((or shader-block-statement shader-var-block-statement
+                      shader-var-assign shader-while-statement
+                      shader-break-statement)
+                  nil)
                  (t
                   (dolist (expression (shader-statement-expressions statement))
                     (visit expression hoist-p))))))
@@ -4950,6 +5070,7 @@ evaluate work which the condition excludes."
          (shared-arrays
            (parse-shared-array-declarations stage (getf options :shared)
                                             options))
+         (math-mode (or (getf options :math-mode) :default))
          (payload-name (getf options :payload))
          (payload
            (and payload-name
@@ -4971,6 +5092,9 @@ evaluate work which the condition excludes."
          (environment
            (mapcar (lambda (item) (cons (shader-object-name item) item))
                    environment-items)))
+    (unless (member math-mode '(:default :precise))
+      (error 'shader-language-error
+             :form options :reason :invalid-math-mode :details math-mode))
     (unless (member stage '(:vertex :fragment :compute :task :mesh))
       (error 'shader-language-error
              :form options :reason :invalid-stage :details stage))
@@ -5008,6 +5132,7 @@ evaluate work which the condition excludes."
            :inputs inputs :outputs outputs :resources resources
            :workgroup-size workgroup-size
            :shared-arrays shared-arrays
+           :math-mode math-mode
            :task-payload payload :mesh-output mesh-output
            :bindings (collect-shader-bindings bindings statements)
            :statements statements

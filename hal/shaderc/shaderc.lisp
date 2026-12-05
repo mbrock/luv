@@ -562,7 +562,9 @@ its place there too."
              (when compute
                `(("workgroup_size"
                   . (:array ,@(shader:shader-specification-workgroup-size
-                               compute)))))))
+                               compute))))))
+         ,@(when (shader:shader-program-linkage-precise-math-p linkage)
+             '(("precise_math" . :true))))
        stream)
       (terpri stream))))
 
@@ -708,6 +710,8 @@ be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
           (when compute
             (format stream "    .workgroup_size = {~{~D~^, ~}},~%"
                     (shader:shader-specification-workgroup-size compute))))
+        (when (shader:shader-program-linkage-precise-math-p linkage)
+          (format stream "    .precise_math = true,~%"))
         (format stream "  };~%")
         (format stream "}~%")))))
 

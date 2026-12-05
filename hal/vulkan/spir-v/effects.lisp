@@ -427,8 +427,66 @@ operand ids follow from the call's own operands."
     (let ((expression (shader-binding-expression binding)))
       (when (shader-expression-materialized-p expression)
         (lower-shader-expression context expression))))
-  (dolist (child (shader-block-statement-statements statement))
-    (lower-shader-statement context child)))
+  (lower-shader-statements context (shader-block-statement-statements statement)))
+
+(defmethod lower-shader-statement
+    (context (statement shader-var-block-statement))
+  (dolist (var (shader-var-block-statement-vars statement))
+    (let* ((type (shader-declaration-type var))
+           (pointer-type (ensure-pointer-type-id context 'function type))
+           (var-id (fresh-shader-id context (shader-object-name var)))
+           (initial (lower-shader-expression
+                     context (shader-mutable-var-initial var))))
+      (setf (gethash var (context-variable-ids context)) var-id)
+      (push (parse-instruction (list var-id 'variable pointer-type 'function))
+            (context-function-variables context))
+      (emit-shader-instruction context (shader-mutable-var-initial var)
+                               (list 'store var-id initial))))
+  (lower-shader-statements
+   context (shader-var-block-statement-statements statement)))
+
+(defmethod lower-shader-statement (context (statement shader-var-assign))
+  (let* ((var (shader-var-assign-var statement))
+         (value (lower-shader-expression
+                 context (shader-var-assign-value statement)))
+         (pointer (gethash var (context-variable-ids context))))
+    (emit-shader-instruction context (shader-var-assign-value statement)
+                             (list 'store pointer value))))
+
+(defmethod lower-shader-statement (context (statement shader-while-statement))
+  (let ((header-label (fresh-shader-id context 'while-header))
+        (test-label (fresh-shader-id context 'while-test))
+        (body-label (fresh-shader-id context 'while-body))
+        (continue-label (fresh-shader-id context 'while-continue))
+        (merge-label (fresh-shader-id context 'while-merge)))
+    (emit-shader-instruction context nil (list 'branch header-label))
+    (begin-shader-basic-block context header-label)
+    (emit-shader-instruction
+     context nil (list 'loop-merge merge-label continue-label 'none))
+    (emit-shader-instruction context nil (list 'branch test-label))
+    (begin-shader-basic-block context test-label)
+    (call-with-shader-value-scope
+     context
+     (lambda ()
+       (let ((condition
+               (lower-shader-expression
+                context (shader-while-statement-condition statement))))
+         (emit-shader-instruction
+          context (shader-while-statement-condition statement)
+          (list 'branch-conditional condition body-label merge-label)))
+       (begin-shader-basic-block context body-label)
+       (let ((*spir-v-loop-merge* merge-label))
+         (lower-shader-statements
+          context (shader-while-statement-statements statement)))
+       (unless (current-block-terminated-p context)
+         (emit-shader-instruction context nil (list 'branch continue-label)))))
+    (begin-shader-basic-block context continue-label)
+    (emit-shader-instruction context nil (list 'branch header-label))
+    (begin-shader-basic-block context merge-label)))
+
+(defmethod lower-shader-statement (context (statement shader-break-statement))
+  (declare (ignore statement))
+  (emit-shader-instruction context nil (list 'branch *spir-v-loop-merge*)))
 
 (defmethod lower-shader-statement (context (statement shader-discard))
   ;; OpKill ends its block; anything after it is unreachable but must still

@@ -475,7 +475,8 @@
   (location 30)
   (binding 33)
   (descriptor-set 34)
-  (offset 35))
+  (offset 35)
+  (no-contraction 42))
 (define-enumeration built-in
   (position 0)
   (num-workgroups 24)
@@ -520,7 +521,8 @@
   (s-clamp 45)
   (step 48)
   (smooth-step 49)
-  (normalize 69))
+  (normalize 69)
+  (find-u-msb 75))
 (define-enumeration storage-class
   (uniform-constant 0)
   (input 1)

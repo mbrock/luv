@@ -61,6 +61,106 @@ Return the bindings and the environment that sees them."
                          (cddr form))
      :source-form form)))
 
+;;; Mutable local variables and structured statement loops.
+
+(defvar *shader-inside-loop-p* nil
+  "True while parsing statements inside a WHILE statement.")
+
+(define-shader-operator let-vars
+  "(LET-VARS ((NAME INIT) ...) BODY...): declare mutable local variables.")
+(define-shader-operator set-var
+  "(SET-VAR NAME VALUE): assign to a mutable local variable from LET-VARS.")
+(define-shader-operator while
+  "(WHILE CONDITION BODY...): repeat BODY statements while CONDITION holds.")
+
+(defmethod parse-shader-statement
+    ((operator (eql 'let-vars)) stage form environment context)
+  (declare (ignore operator))
+  (unless (and (>= (length form) 2) (listp (second form)))
+    (error 'shader-language-error
+           :form form :reason :invalid-let-vars))
+  (let ((vars nil)
+        (lexical-environment environment))
+    (dolist (raw-var (second form))
+      (unless (and (consp raw-var) (= (length raw-var) 2)
+                   (symbolp (first raw-var)))
+        (error 'shader-language-error
+               :form raw-var :reason :invalid-let-vars-binding))
+      (let* ((name (first raw-var))
+             (initial
+               (let ((*shader-effect-binding-form* (second raw-var)))
+                 (parse-shader-expression (second raw-var) lexical-environment)))
+             (type (shader-expression-type initial)))
+        (when (shader-type-opaque-kind type)
+          (error 'shader-language-error
+                 :form raw-var :reason :invalid-mutable-var-type
+                 :details (shader-type-name type)))
+        (let ((var (make-instance 'shader-mutable-var
+                                  :name name :type type
+                                  :initial initial
+                                  :quantity-specification nil
+                                  :quantity-layout nil
+                                  :source-form raw-var)))
+          (push var vars)
+          (push (cons name var) lexical-environment))))
+    (make-instance
+     'shader-var-block-statement
+     :vars (nreverse vars)
+     :statements (mapcar (lambda (statement)
+                           (parse-shader-statement-form
+                            statement stage lexical-environment context))
+                         (cddr form))
+     :source-form form)))
+
+(defmethod parse-shader-statement
+    ((operator (eql 'set-var)) stage form environment context)
+  (declare (ignore operator stage context))
+  (unless (= (length form) 3)
+    (error 'shader-language-error :form form :reason :set-var-arity))
+  (let* ((name (second form))
+         (var (shader-environment-value name environment form))
+         (value (let ((*shader-effect-binding-form* (third form)))
+                  (parse-shader-expression (third form) environment))))
+    (unless (typep var 'shader-mutable-var)
+      (error 'shader-language-error
+             :form form :reason :not-mutable-var :details name))
+    (unless (shader-type= (shader-declaration-type var)
+                          (shader-expression-type value))
+      (error 'shader-language-error
+             :form form :reason :set-var-type-mismatch
+             :details (list (shader-type-name (shader-declaration-type var))
+                            (shader-type-name (shader-expression-type value)))))
+    (make-instance 'shader-var-assign
+                   :var var :value value :source-form form)))
+
+(defmethod parse-shader-statement
+    ((operator (eql 'while)) stage form environment context)
+  (declare (ignore operator))
+  (unless (>= (length form) 2)
+    (error 'shader-language-error :form form :reason :while-arity))
+  (let ((condition (parse-shader-expression (second form) environment)))
+    (unless (shader-type= :bool (shader-expression-type condition))
+      (error 'shader-language-error
+             :form form :reason :while-condition-type))
+    (let ((*shader-inside-loop-p* t))
+      (make-instance
+       'shader-while-statement
+       :condition condition
+       :statements (mapcar (lambda (statement)
+                             (parse-shader-statement-form
+                              statement stage environment context))
+                           (cddr form))
+       :source-form form))))
+
+(defmethod parse-shader-statement
+    ((operator (eql 'break)) stage form environment context)
+  (declare (ignore operator stage environment context))
+  (unless (= (length form) 1)
+    (error 'shader-language-error :form form :reason :break-arity))
+  (unless *shader-inside-loop-p*
+    (error 'shader-language-error :form form :reason :break-outside-loop))
+  (make-instance 'shader-break-statement :source-form form))
+
 (defun require-effect-binding (form)
   "Signal unless FORM is the whole value of a stage-body LET* binding."
   (unless (eq form *shader-effect-binding-form*)
@@ -549,6 +649,24 @@ graphs share subexpressions, so an unremembered walk can be exponential.")
             (setf (gethash expression cache) (call-next-method)))
         (call-next-method))))
 
+(defun while-has-divergent-break-p (statement)
+  "True when STATEMENT (a WHILE) contains a BREAK under a divergent condition."
+  (let ((found nil))
+    (labels ((walk (statements divergent-p)
+               (dolist (child statements)
+                 (cond ((typep child 'shader-break-statement)
+                        (when divergent-p (setf found t)))
+                       ((typep child 'shader-while-statement) nil)
+                       (t
+                        (walk (shader-statement-children child)
+                              (or divergent-p
+                                  (and (typep child 'shader-conditional-statement)
+                                       (not (shader-expression-workgroup-uniform-p
+                                             (shader-conditional-statement-condition
+                                              child)))))))))))
+      (walk (shader-while-statement-statements statement) nil))
+    found))
+
 (defun map-shader-statements (function statements)
   "Call FUNCTION on every statement in STATEMENTS, depth first, with a
 second argument: whether some enclosing condition varies per invocation."
@@ -560,7 +678,12 @@ second argument: whether some enclosing condition varies per invocation."
                          (and (typep statement 'shader-conditional-statement)
                               (not (shader-expression-workgroup-uniform-p
                                     (shader-conditional-statement-condition
-                                     statement)))))))))
+                                     statement))))
+                         (and (typep statement 'shader-while-statement)
+                              (or (not (shader-expression-workgroup-uniform-p
+                                        (shader-while-statement-condition
+                                         statement)))
+                                  (while-has-divergent-break-p statement))))))))
     (walk statements nil)))
 
 (defun validate-stage-effects (stage bindings statements)

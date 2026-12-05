@@ -81,6 +81,11 @@
    (shared-array-variables
     :initform (make-hash-table :test #'eq)
     :reader context-shared-array-variables)
+   (function-variables
+    :initform nil :accessor context-function-variables)
+   (precise-math-p
+    :initarg :precise-math-p :initform nil
+    :reader context-precise-math-p)
    (basic-blocks :initform nil :accessor context-basic-blocks)
    (current-block :initform nil :accessor context-current-block)
    (instructions :initform nil :accessor context-instructions)
@@ -820,6 +825,14 @@ Modules whose expressions use no extended mathematics never acquire one."
       (emit-shader-instruction
        context expression
        (list* result instruction type-id operands))
+      (when (and (context-precise-math-p context)
+                 (member instruction
+                         '(f-add f-sub f-mul f-div f-negate
+                           vector-times-scalar matrix-times-scalar
+                           matrix-times-vector vector-times-matrix
+                           matrix-times-matrix dot)))
+        (append-context-form 'annotations context
+                             (list 'decorate result 'no-contraction)))
       result)))
 
 (defun lower-shader-reference (context expression)
@@ -838,6 +851,11 @@ Modules whose expressions use no extended mathematics never acquire one."
                           (value (lower-shader-expression context source)))
                      (alias-shader-expression context expression source)
                      value))))
+            (shader-mutable-var
+             (let ((type (shader-declaration-type target))
+                   (pointer (gethash target (context-variable-ids context))))
+               (emit-value-instruction context expression type 'load
+                                       (list pointer))))
             (shader-task-payload-field
              (let* ((type (shader-declaration-type target))
                     (pointer
@@ -1683,6 +1701,14 @@ OpShift* wants as many count components as value components."
    context expression
    (right-shift-instruction (shader-expression-type expression))))
 
+(defmethod lower-shader-call
+    ((operator (eql 'count-leading-zeros)) context expression)
+  (let* ((type (shader-expression-type expression))
+         (msb (lower-extended-call context expression 'find-u-msb))
+         (thirty-one (ensure-shader-typed-constant context type 31)))
+    (emit-value-instruction context expression type 'i-sub
+                            (list thirty-one msb))))
+
 (defmethod lower-shader-call ((operator (eql 'bit-cast)) context expression)
   (let* ((operand (first (shader-call-operands expression)))
          (value (lower-shader-expression context operand)))
@@ -1990,23 +2016,55 @@ OpShift* wants as many count components as value components."
                     (context-variable-ids context))))
     (emit-shader-instruction context expression (list 'store output-id value))))
 
+(defvar *spir-v-loop-merge* nil
+  "The merge block label of the innermost enclosing WHILE loop.")
+
+(defun current-block-terminated-p (context)
+  (let* ((block (context-current-block context))
+         (last (car (last (spir-v-basic-block-instructions block)))))
+    (and last
+         (member (instruction-name last)
+                 '(branch branch-conditional return kill unreachable switch)))))
+
+(defun lower-shader-statements (context statements)
+  (dolist (child statements)
+    (when (current-block-terminated-p context)
+      (return))
+    (lower-shader-statement context child)))
+
 (defmethod lower-shader-statement
     (context (statement shader-conditional-statement))
-  (let ((condition
-          (lower-shader-expression
-           context (shader-conditional-statement-condition statement)))
-        (body-label (fresh-shader-id context 'conditional-body))
-        (merge-label (fresh-shader-id context 'conditional-merge)))
+  (let* ((condition
+           (lower-shader-expression
+            context (shader-conditional-statement-condition statement)))
+         (else-statements
+           (shader-conditional-statement-else-statements statement))
+         (body-label (fresh-shader-id context 'conditional-body))
+         (else-label (and else-statements
+                          (fresh-shader-id context 'conditional-else)))
+         (merge-label (fresh-shader-id context 'conditional-merge)))
     (emit-shader-instruction
      context (shader-conditional-statement-condition statement)
      (list 'selection-merge merge-label 'none))
     (emit-shader-instruction
      context (shader-conditional-statement-condition statement)
-     (list 'branch-conditional condition body-label merge-label))
+     (list 'branch-conditional condition body-label (or else-label merge-label)))
     (begin-shader-basic-block context body-label)
-    (dolist (child (shader-conditional-statement-statements statement))
-      (lower-shader-statement context child))
-    (emit-shader-instruction context nil (list 'branch merge-label))
+    (call-with-shader-value-scope
+     context
+     (lambda ()
+       (lower-shader-statements
+        context (shader-conditional-statement-statements statement))
+       (unless (current-block-terminated-p context)
+         (emit-shader-instruction context nil (list 'branch merge-label)))))
+    (when else-label
+      (begin-shader-basic-block context else-label)
+      (call-with-shader-value-scope
+       context
+       (lambda ()
+         (lower-shader-statements context else-statements)
+         (unless (current-block-terminated-p context)
+           (emit-shader-instruction context nil (list 'branch merge-label))))))
     (begin-shader-basic-block context merge-label)))
 
 (defmethod lower-shader-statement
@@ -2191,8 +2249,12 @@ The module's entry point is ENTRY-POINT-NAME.  RESOURCE-BINDING, when given,
 is a function of each resource declaration returning its descriptor set and
 binding, for hosts whose binding families share one descriptor set."
   (check-type specification shader-specification)
-  (let* ((context (make-instance 'shader-lowering-context
-                                 :resource-binding resource-binding))
+  (let* ((context (make-instance
+                   'shader-lowering-context
+                   :resource-binding resource-binding
+                   :precise-math-p (eq :precise
+                                       (shader-specification-math-mode
+                                        specification))))
          (void-id (ensure-void-type-id context))
          (main-id (reserve-shader-id context "MAIN"))
          (storage-buffers
@@ -2230,9 +2292,15 @@ binding, for hosts whose binding families share one descriptor set."
       (let ((expression (shader-binding-expression binding)))
         (when (shader-expression-materialized-p expression)
           (lower-shader-expression context expression))))
-    (dolist (statement (shader-specification-statements specification))
-      (lower-shader-statement context statement))
-    (unless (eq :task (shader-specification-stage specification))
+    (lower-shader-statements
+     context (shader-specification-statements specification))
+    (when (context-function-variables context)
+      (let ((entry-block (first (context-basic-blocks context))))
+        (setf (spir-v-basic-block-instructions entry-block)
+              (nconc (nreverse (context-function-variables context))
+                     (spir-v-basic-block-instructions entry-block)))))
+    (unless (or (eq :task (shader-specification-stage specification))
+                (current-block-terminated-p context))
       (emit-shader-instruction context nil '(return)))
     (let* ((module
              (make-instance

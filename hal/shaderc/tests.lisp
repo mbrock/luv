@@ -1063,3 +1063,113 @@ bind COMPILED to it, and run BODY."
             (if (= status 77)
                 (format t "~&Skipping signed MOD execution: no Metal device.~%")
                 (is equal '(0 "") (list status errors) "~A" output))))))))
+
+(shader:define-shader compute-loops-and-clz
+    (:stage :compute
+     :workgroup-size (64 1 1)
+     :math-mode :precise
+     :inputs ((id :uvec3 :built-in :global-invocation-id))
+     :resources ((heights :storage-buffer :binding 0 :element :float)
+                 (links :storage-buffer :binding 1 :element :uint
+                        :access :read-write)
+                 (best :storage-buffer :binding 2 :element :uint
+                       :access :read-write)
+                 (out :storage-buffer :binding 3 :element :float
+                      :access :read-write)))
+  (let* ((i (shader:swizzle id :x))
+         (none (shader:uint #xffffffff))
+         (h0 (shader:buffer-element heights i)))
+    (shader:let-vars ((cur i) (acc h0))
+      (shader:while (/= cur none)
+        (let* ((next (shader:buffer-element links cur))
+               (order (- (shader:uint 31)
+                         (shader:count-leading-zeros
+                          (max cur (shader:uint 1)))))
+               (vec-clz (shader:count-leading-zeros
+                         (shader:uvec2 cur order))))
+          (if (= next cur)
+              (progn
+                (shader:set-var acc (+ acc (* (float (shader:swizzle vec-clz :x))
+                                              0.25)))
+                (break))
+              (progn
+                (shader:set-buffer-element links cur i)
+                (shader:set-var acc (+ acc (shader:buffer-element heights next)))
+                (shader:set-var cur next)))))
+      ;; Unbounded CAS retry loop using (while t ... (break)).
+      (shader:let-vars ((old (shader:buffer-element best (shader:uint 0))))
+        (shader:while t
+          (when (= old i)
+            (break))
+          (when (and (/= old none)
+                     (< (shader:buffer-element heights old) h0))
+            (break))
+          (let* ((prev (shader:atomic-compare-exchange
+                        best (shader:uint 0) old i)))
+            (if (= prev old)
+                (break)
+                (shader:set-var old prev)))))
+      (shader:set-buffer-element out i acc))))
+
+(define-test compute-loops-clz-and-precise-math-compile-for-every-target
+  (let* ((program (shader:make-shader-program
+                   'compute-loops '(:compute compute-loops-and-clz)))
+         (compiled (shaderc:compile-shader-program program))
+         (json (shaderc:program-json compiled))
+         (header (shaderc:program-header compiled))
+         (stage (first (shaderc:compiled-program-stages compiled)))
+         (msl (luv.msl:msl-document-source (shaderc:compiled-stage-msl stage)))
+         (hlsl (hlsl:hlsl-document-source (shaderc:compiled-stage-hlsl stage)))
+         (wgsl (wgsl:wgsl-document-source (shaderc:compiled-stage-wgsl stage)))
+         (spv-module (spv:shader-lowering-module
+                      (shader:lower-shader-specification
+                       :spir-v (compute-loops-and-clz)))))
+    (true (search "\"precise_math\": true" json))
+    (true (search ".precise_math = true," header))
+    (true (search "clz(" msl))
+    (true (search "while (" msl))
+    (true (search "else {" msl))
+    (true (search "firstbithigh(" hlsl))
+    (true (search "while (" hlsl))
+    (true (search "countLeadingZeros(" wgsl))
+    (true (search "loop {" wgsl))
+    ;; Precise math decorates SPIR-V float ops with NoContraction.
+    (true (some (lambda (annotation)
+                  (and (consp annotation)
+                       (eq 'spv::decorate (first annotation))
+                       (member 'spv::no-contraction annotation)))
+                (spv:spir-v-module-annotations spv-module)))
+    (with-scratch-directory (directory)
+      (shaderc:write-compiled-program compiled directory)
+      (is eq nil (header-diagnostics
+                  (merge-pathnames "compute_loops.hh" directory)))
+      (is equal nil (native-diagnostics directory "compute_loops" "compute"))
+      (is eq nil (wgsl-program-diagnostics directory))
+      (when (tool-available-p "spirv-val" "--version")
+        (is eq nil (run-tool
+                    (list "spirv-val" "--target-env" "vulkan1.0"
+                          (uiop:native-namestring
+                           (merge-pathnames "compute_loops.compute.spv"
+                                            directory)))))))))
+
+(define-test loop-and-mutable-var-errors-are-rejected
+  (fail (shader:parse-shader-specification
+         'break-outside-loop
+         '(:stage :compute :workgroup-size (1 1 1))
+         '((break)))
+        shader:shader-language-error)
+  (fail (shader:parse-shader-specification
+         'set-immutable-binding
+         '(:stage :compute :workgroup-size (1 1 1))
+         '((let* ((x (shader:uint 0)))
+             (shader:set-var x (shader:uint 1)))))
+        shader:shader-language-error)
+  (fail (shader:parse-shader-specification
+         'barrier-in-divergent-while
+         '(:stage :compute :workgroup-size (64 1 1)
+           :inputs ((id :uvec3 :built-in :global-invocation-id)))
+         '((shader:let-vars ((k (shader:swizzle id :x)))
+             (shader:while (> k (shader:uint 0))
+               (shader:workgroup-barrier)
+               (shader:set-var k (- k (shader:uint 1)))))))
+        shader:shader-language-error))

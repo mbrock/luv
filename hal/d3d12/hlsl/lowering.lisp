@@ -105,7 +105,21 @@ initializer lists only in declarations, not in expressions."))
 (defclass hlsl-if-statement ()
   ((condition :initarg :condition :reader hlsl-if-statement-condition)
    (statements :initarg :statements :reader hlsl-if-statement-statements)
+   (else-statements
+    :initarg :else-statements :initform nil
+    :reader hlsl-if-statement-else-statements)
    (origin :initarg :origin :reader hlsl-if-statement-origin)))
+
+(defclass hlsl-while-statement ()
+  ((condition :initarg :condition :reader hlsl-while-statement-condition)
+   (condition-pending
+    :initarg :condition-pending :initform nil
+    :reader hlsl-while-statement-condition-pending)
+   (infinite-p
+    :initarg :infinite-p :initform nil
+    :reader hlsl-while-statement-infinite-p)
+   (statements :initarg :statements :reader hlsl-while-statement-statements)
+   (origin :initarg :origin :reader hlsl-while-statement-origin)))
 
 (defclass hlsl-conditional-value-statement ()
   ((type :initarg :type :reader hlsl-conditional-value-type)
@@ -918,6 +932,13 @@ Parent values remain visible; names and provenance stay document-wide."
   ;; Arithmetic for signed values, logical for unsigned ones.
   (lower-hlsl-infix-call context expression ">>"))
 
+(define-hlsl-operator shader:count-leading-zeros (context expression)
+  ;; firstbithigh returns 0xffffffff for 0, so 31u - firstbithigh(0) == 32u.
+  (note-hlsl-occurrence
+   context expression
+   (format nil "(31u - firstbithigh(~A))"
+           (first (lower-hlsl-operands context expression)))))
+
 (define-hlsl-operator shader:bit-cast (context expression)
   (note-hlsl-occurrence
    context expression
@@ -1316,16 +1337,34 @@ the contract numbers them together although HLSL registers would not clash."
   (let* ((condition
            (lower-hlsl-expression
             context (shader:shader-conditional-statement-condition statement)))
-         (pending (drain-hlsl-pending-statements context)))
+         (pending (drain-hlsl-pending-statements context))
+         (outer (hlsl-context-function-call-results context))
+         (then-stmts nil)
+         (else-stmts nil))
+    (unwind-protect
+         (progn
+           (setf (slot-value context 'function-call-results)
+                 (alexandria:copy-hash-table outer)
+                 then-stmts
+                 (mapcan (lambda (child)
+                           (lower-hlsl-statement context child))
+                         (shader:shader-conditional-statement-statements
+                          statement)))
+           (when (shader:shader-conditional-statement-else-statements statement)
+             (setf (slot-value context 'function-call-results)
+                   (alexandria:copy-hash-table outer)
+                   else-stmts
+                   (mapcan (lambda (child)
+                             (lower-hlsl-statement context child))
+                           (shader:shader-conditional-statement-else-statements
+                            statement)))))
+      (setf (slot-value context 'function-call-results) outer))
     (append pending
             (list (make-instance
                    'hlsl-if-statement
                    :condition condition
-                   :statements
-                   (mapcan (lambda (child)
-                             (lower-hlsl-statement context child))
-                           (shader:shader-conditional-statement-statements
-                            statement))
+                   :statements then-stmts
+                   :else-statements else-stmts
                    :origin statement)))))
 
 (defmethod lower-hlsl-statement
@@ -1407,6 +1446,43 @@ the contract numbers them together although HLSL registers would not clash."
   (let ((*hlsl-indentation* (1+ *hlsl-indentation*)))
     (dolist (child (hlsl-if-statement-statements statement))
       (write-hlsl-statement child stream)))
+  (if (hlsl-if-statement-else-statements statement)
+      (progn
+        (write-hlsl-indent stream)
+        (format stream "} else {~%")
+        (let ((*hlsl-indentation* (1+ *hlsl-indentation*)))
+          (dolist (child (hlsl-if-statement-else-statements statement))
+            (write-hlsl-statement child stream)))
+        (write-hlsl-indent stream)
+        (format stream "}~%"))
+      (progn
+        (write-hlsl-indent stream)
+        (format stream "}~%"))))
+
+(defmethod write-hlsl-statement ((statement hlsl-while-statement) stream)
+  (write-hlsl-indent stream)
+  (let ((pending (hlsl-while-statement-condition-pending statement))
+        (infinite (hlsl-while-statement-infinite-p statement))
+        (cond-text (and (hlsl-while-statement-condition statement)
+                        (hlsl-condition-text
+                         (hlsl-text
+                          (hlsl-while-statement-condition statement))))))
+    (cond
+      ((or infinite pending)
+       (format stream "while (true) {~%")
+       (let ((*hlsl-indentation* (1+ *hlsl-indentation*)))
+         (dolist (child pending)
+           (write-hlsl-statement child stream))
+         (unless infinite
+           (write-hlsl-indent stream)
+           (format stream "if (!~A) { break; }~%" cond-text))
+         (dolist (child (hlsl-while-statement-statements statement))
+           (write-hlsl-statement child stream))))
+      (t
+       (format stream "while ~A {~%" cond-text)
+       (let ((*hlsl-indentation* (1+ *hlsl-indentation*)))
+         (dolist (child (hlsl-while-statement-statements statement))
+           (write-hlsl-statement child stream))))))
   (write-hlsl-indent stream)
   (format stream "}~%"))
 

@@ -81,7 +81,21 @@ follow the sixteen sampled texture bindings in one texture index space.")
 (defclass msl-if-statement ()
   ((condition :initarg :condition :reader msl-if-statement-condition)
    (statements :initarg :statements :reader msl-if-statement-statements)
+   (else-statements
+    :initarg :else-statements :initform nil
+    :reader msl-if-statement-else-statements)
    (origin :initarg :origin :reader msl-if-statement-origin)))
+
+(defclass msl-while-statement ()
+  ((condition :initarg :condition :reader msl-while-statement-condition)
+   (condition-pending
+    :initarg :condition-pending :initform nil
+    :reader msl-while-statement-condition-pending)
+   (infinite-p
+    :initarg :infinite-p :initform nil
+    :reader msl-while-statement-infinite-p)
+   (statements :initarg :statements :reader msl-while-statement-statements)
+   (origin :initarg :origin :reader msl-while-statement-origin)))
 
 (defclass msl-conditional-value-statement ()
   ((type :initarg :type :reader msl-conditional-value-type)
@@ -1004,6 +1018,13 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
   (lower-msl-infix-call context expression ">>"))
 
 (defmethod shader:lower-shader-call
+    ((operator (eql 'shader:count-leading-zeros))
+     (context msl-lowering-context)
+     (expression shader:shader-call))
+  (declare (ignore operator))
+  (lower-msl-function-call context expression "clz"))
+
+(defmethod shader:lower-shader-call
     ((operator (eql 'shader:bit-cast))
      (context msl-lowering-context)
      (expression shader:shader-call))
@@ -1422,6 +1443,43 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
   (let ((*msl-statement-indentation* (1+ *msl-statement-indentation*)))
     (dolist (child (msl-if-statement-statements statement))
       (write-msl-statement child stream)))
+  (if (msl-if-statement-else-statements statement)
+      (progn
+        (write-msl-indent stream)
+        (format stream "} else {~%")
+        (let ((*msl-statement-indentation* (1+ *msl-statement-indentation*)))
+          (dolist (child (msl-if-statement-else-statements statement))
+            (write-msl-statement child stream)))
+        (write-msl-indent stream)
+        (format stream "}~%"))
+      (progn
+        (write-msl-indent stream)
+        (format stream "}~%"))))
+
+(defmethod write-msl-statement ((statement msl-while-statement) stream)
+  (write-msl-indent stream)
+  (let ((pending (msl-while-statement-condition-pending statement))
+        (infinite (msl-while-statement-infinite-p statement))
+        (cond-text (and (msl-while-statement-condition statement)
+                        (msl-control-condition-text
+                         (msl-occurrence-text
+                          (msl-while-statement-condition statement))))))
+    (cond
+      ((or infinite pending)
+       (format stream "while (true) {~%")
+       (let ((*msl-statement-indentation* (1+ *msl-statement-indentation*)))
+         (dolist (child pending)
+           (write-msl-statement child stream))
+         (unless infinite
+           (write-msl-indent stream)
+           (format stream "if (!~A) { break; }~%" cond-text))
+         (dolist (child (msl-while-statement-statements statement))
+           (write-msl-statement child stream))))
+      (t
+       (format stream "while ~A {~%" cond-text)
+       (let ((*msl-statement-indentation* (1+ *msl-statement-indentation*)))
+         (dolist (child (msl-while-statement-statements statement))
+           (write-msl-statement child stream))))))
   (write-msl-indent stream)
   (format stream "}~%"))
 
@@ -1657,16 +1715,35 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
   (multiple-value-bind (condition pending)
       (lower-msl-expression-with-pending
        context (shader:shader-conditional-statement-condition statement))
-    (append
-     pending
-     (list
-      (make-instance
-       'msl-if-statement
-       :condition condition
-       :statements
-       (mapcan (lambda (child) (lower-msl-statement context child))
-               (shader:shader-conditional-statement-statements statement))
-       :origin statement)))))
+    (let ((outer (msl-context-function-call-results context))
+          (then-stmts nil)
+          (else-stmts nil))
+      (unwind-protect
+           (progn
+             (setf (slot-value context 'function-call-results)
+                   (alexandria:copy-hash-table outer)
+                   then-stmts
+                   (mapcan (lambda (child) (lower-msl-statement context child))
+                           (shader:shader-conditional-statement-statements
+                            statement)))
+             (when (shader:shader-conditional-statement-else-statements
+                    statement)
+               (setf (slot-value context 'function-call-results)
+                     (alexandria:copy-hash-table outer)
+                     else-stmts
+                     (mapcan (lambda (child) (lower-msl-statement context child))
+                             (shader:shader-conditional-statement-else-statements
+                              statement)))))
+        (setf (slot-value context 'function-call-results) outer))
+      (append
+       pending
+       (list
+        (make-instance
+         'msl-if-statement
+         :condition condition
+         :statements then-stmts
+         :else-statements else-stmts
+         :origin statement))))))
 
 (defmethod lower-msl-statement
     ((context msl-lowering-context)

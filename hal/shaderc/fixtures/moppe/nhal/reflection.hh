@@ -48,6 +48,8 @@ namespace moppe::nhal {
     std::uint32_t color_outputs;
     // Compute programs: threads per workgroup.
     std::uint32_t workgroup_size[3] = { 0, 0, 0 };
+    // Strict IEEE-754 floating-point math (no FMA contraction or fast-math).
+    bool precise_math = false;
   };
 
   constexpr bool is_buffer (ResourceKind kind) {

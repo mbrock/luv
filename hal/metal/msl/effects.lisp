@@ -357,6 +357,69 @@ the trailing arguments from the operator's own operand texts."
                  (shader:shader-block-statement-statements statement))))
 
 (defmethod lower-msl-statement
+    ((context msl-lowering-context)
+     (statement shader:shader-var-block-statement))
+  (nconc
+   (loop for var in (shader:shader-var-block-statement-vars statement)
+         nconc
+         (let* ((initial (shader:shader-mutable-var-initial var))
+                (name (msl-local-name
+                       context (msl-identifier (shader:shader-object-name var))
+                       t))
+                (value (lower-msl-expression context initial))
+                (pending (drain-msl-pending-statements context)))
+           (setf (gethash var (msl-context-references context)) name)
+           (append pending
+                   (list (msl-line var "~A ~A = ~A;"
+                                   (msl-type-name (shader:shader-declaration-type var))
+                                   name (msl-occurrence-text value))))))
+   (mapcan (lambda (child) (lower-msl-statement context child))
+           (shader:shader-var-block-statement-statements statement))))
+
+(defmethod lower-msl-statement
+    ((context msl-lowering-context) (statement shader:shader-var-assign))
+  (let* ((var (shader:shader-var-assign-var statement))
+         (name (gethash var (msl-context-references context)))
+         (value (lower-msl-expression
+                 context (shader:shader-var-assign-value statement)))
+         (pending (drain-msl-pending-statements context)))
+    (append pending
+            (list (msl-line statement "~A = ~A;"
+                            name (msl-occurrence-text value))))))
+
+(defmethod lower-msl-statement
+    ((context msl-lowering-context) (statement shader:shader-while-statement))
+  (let* ((cond-expr (shader:shader-while-statement-condition statement))
+         (infinite-p (and (typep cond-expr 'shader:shader-literal)
+                          (eq t (shader:shader-literal-value cond-expr))))
+         (outer (msl-context-function-call-results context))
+         (condition nil)
+         (cond-pending nil)
+         (body nil))
+    (unwind-protect
+         (progn
+           (setf (slot-value context 'function-call-results)
+                 (alexandria:copy-hash-table outer))
+           (unless infinite-p
+             (multiple-value-setq (condition cond-pending)
+               (lower-msl-expression-with-pending context cond-expr)))
+           (setf body
+                 (mapcan (lambda (child) (lower-msl-statement context child))
+                         (shader:shader-while-statement-statements statement))))
+      (setf (slot-value context 'function-call-results) outer))
+    (list (make-instance 'msl-while-statement
+                         :condition condition
+                         :condition-pending cond-pending
+                         :infinite-p infinite-p
+                         :statements body
+                         :origin statement))))
+
+(defmethod lower-msl-statement
+    ((context msl-lowering-context) (statement shader:shader-break-statement))
+  (declare (ignore context))
+  (list (msl-line statement "break;")))
+
+(defmethod lower-msl-statement
     ((context msl-lowering-context) (statement shader:shader-discard))
   (declare (ignore context))
   (list (msl-line statement "discard_fragment();")))

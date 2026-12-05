@@ -245,6 +245,12 @@ two uses different object types."
 (defun shader-program-linkage-specification (linkage stage)
   (cdr (assoc stage (shader-program-linkage-specifications linkage))))
 
+(defun shader-program-linkage-precise-math-p (linkage)
+  "True when any stage in LINKAGE requests :MATH-MODE :PRECISE."
+  (some (lambda (entry)
+          (eq :precise (shader-specification-math-mode (cdr entry))))
+        (shader-program-linkage-specifications linkage)))
+
 (defparameter *shader-family-order*
   '(:buffer :texture :storage-texture :sampler))
 

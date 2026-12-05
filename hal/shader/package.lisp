@@ -235,6 +235,7 @@
            #:all
            #:shift-left
            #:shift-right
+           #:count-leading-zeros
            #:bit-cast
            #:mat2
            #:mat3
@@ -308,6 +309,7 @@
            #:shader-specification-outputs
            #:shader-specification-resources
            #:shader-specification-workgroup-size
+           #:shader-specification-math-mode
            #:shader-specification-task-payload
            #:shader-specification-mesh-output
            #:shader-specification-bindings
@@ -316,6 +318,22 @@
            #:shader-conditional-statement
            #:shader-conditional-statement-condition
            #:shader-conditional-statement-statements
+           #:shader-conditional-statement-else-statements
+           #:let-vars
+           #:set-var
+           #:while
+           #:shader-mutable-var
+           #:shader-mutable-var-initial
+           #:shader-var-block-statement
+           #:shader-var-block-statement-vars
+           #:shader-var-block-statement-statements
+           #:shader-var-assign
+           #:shader-var-assign-var
+           #:shader-var-assign-value
+           #:shader-while-statement
+           #:shader-while-statement-condition
+           #:shader-while-statement-statements
+           #:shader-break-statement
            #:shader-mesh-output
            #:shader-mesh-output-topology
            #:shader-mesh-output-max-vertices
@@ -423,4 +441,5 @@
            #:shader-program-linkage-resources
            #:shader-program-linkage-comparison-samplers
            #:shader-program-linkage-color-outputs
+           #:shader-program-linkage-precise-math-p
            #:link-shader-program))
