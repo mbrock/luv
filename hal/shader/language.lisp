@@ -3253,13 +3253,328 @@ shader source form made from core operators or other abstractions."
        (note-shader-source-redefinition ',name)
        ',name)))
 
+(defvar *shader-abstraction-arg-counter* nil
+  "Per-parse counter for deterministic LET* bindings invented around reused
+shader abstraction arguments.")
+
+(defparameter *shader-non-value-operators*
+  '(set-output set-mesh-output-counts set-mesh-vertex set-mesh-primitive
+    set-payload set-payload-element set-buffer-element set-shared-element
+    emit-mesh-workgroups when progn set-var while break discard
+    workgroup-barrier storage-barrier let-vars atomic-add atomic-min
+    atomic-max atomic-and atomic-or atomic-xor atomic-exchange
+    atomic-compare-exchange quote function lambda byte)
+  "Head operators that cannot stand as pure value initializers in an invented
+LET* binding.")
+
+(defparameter *shader-mutating-operators*
+  '(set-var set-buffer-element set-shared-element set-payload
+    set-payload-element while atomic-add atomic-min atomic-max atomic-and
+    atomic-or atomic-xor atomic-exchange atomic-compare-exchange)
+  "Operators that mutate state or loop over state mutations.")
+
+(defparameter *shader-memory-read-operators*
+  '(buffer-element shared-element payload-element)
+  "Operators that read mutable storage or workgroup memory.")
+
+(defparameter *shader-memory-write-operators*
+  '(set-buffer-element set-shared-element set-payload set-payload-element
+    atomic-add atomic-min atomic-max atomic-and atomic-or atomic-xor
+    atomic-exchange atomic-compare-exchange)
+  "Operators that write mutable storage or workgroup memory.")
+
+(defun shader-form-contains-operator-p (form operators)
+  (and (consp form)
+       (or (and (symbolp (first form))
+                (member (first form) operators :test #'eq)
+                t)
+           (some (lambda (item) (shader-form-contains-operator-p item operators))
+                 (rest form)))))
+
+(defun shader-form-referenced-symbols (form)
+  "Collect symbols that may name lexical or mutable variables inside FORM."
+  (let ((symbols nil))
+    (labels ((walk (node)
+               (cond ((symbolp node)
+                      (unless (or (keywordp node) (member node '(t nil)))
+                        (pushnew node symbols :test #'eq)))
+                     ((consp node)
+                      (dolist (item (rest node))
+                        (walk item))))))
+      (walk form))
+    symbols))
+
+(defun shader-form-mutated-variables (form)
+  "Collect variable names targeted by SET-VAR inside FORM."
+  (let ((names nil))
+    (labels ((walk (node)
+               (when (consp node)
+                 (when (and (eq (first node) 'set-var)
+                            (consp (rest node))
+                            (symbolp (second node)))
+                   (pushnew (second node) names :test #'eq))
+                 (dolist (item (rest node))
+                   (walk item)))))
+      (walk form))
+    names))
+
+(defun shader-abstraction-bindable-argument-p (form)
+  "Whether compound abstraction operand FORM is worth binding once in a LET*
+when spliced multiple times into an expansion."
+  (and (consp form)
+       (symbolp (first form))
+       (not (member (first form) *shader-non-value-operators* :test #'eq))
+       (not (and (eq (first form) 'swizzle)
+                 (= (length form) 3)
+                 (atom (second form))))
+       (not (shader-form-contains-operator-p form *shader-mutating-operators*))))
+
+(defun longest-common-eq-prefix (paths)
+  (when paths
+    (let ((prefix (first paths)))
+      (dolist (path (rest paths) prefix)
+        (setf prefix
+              (loop for left in prefix
+                    for right in path
+                    while (eq left right)
+                    collect left))))))
+
+(defun analyze-abstraction-expansion (expanded candidates)
+  "Locate EQ occurrences of CANDIDATES inside EXPANDED along with ancestor
+paths, position kinds, and lexically shadowed names."
+  (let ((occurrences (make-hash-table :test #'eq))
+        (wrap-safe (make-hash-table :test #'eq)))
+    (labels ((walk (node path position bound)
+               (when (and (consp node) (member position '(:value :statement)))
+                 (setf (gethash node wrap-safe) position))
+               (cond
+                 ((and (consp node) (member node candidates :test #'eq))
+                  (push (list (reverse path) position bound)
+                        (gethash node occurrences)))
+                 ((consp node)
+                  (let ((op (first node))
+                        (next-path (cons node path)))
+                    (case op
+                      ((let* let-vars)
+                       (when (and (consp (rest node)) (listp (second node)))
+                         (let ((inner-bound bound)
+                               (body-position (if (eq op 'let-vars)
+                                                  :statement
+                                                  position)))
+                           (dolist (binding (second node))
+                             (when (and (consp binding)
+                                        (consp (rest binding))
+                                        (symbolp (first binding)))
+                               (walk (second binding) next-path :value inner-bound)
+                               (push (first binding) inner-bound)))
+                           (dolist (form (cddr node))
+                             (walk form next-path body-position inner-bound)))))
+                      (counted-fold
+                       (when (and (consp (rest node)) (listp (second node)))
+                         (let* ((header (second node))
+                                (index-name (first header))
+                                (count-form (second header))
+                                (state-name (third header))
+                                (init-form (fourth header))
+                                (tail (cddddr header))
+                                (inner-bound bound))
+                           (walk count-form next-path :value bound)
+                           (walk init-form next-path :value bound)
+                           (when (symbolp index-name) (push index-name inner-bound))
+                           (when (symbolp state-name) (push state-name inner-bound))
+                           (when (and (consp tail) (eq (first tail) :until)
+                                      (consp (rest tail)))
+                             (walk (second tail) next-path :value inner-bound))
+                           (dolist (body (cddr node))
+                             (walk body next-path :value inner-bound)))))
+                      (if
+                       (when (consp (rest node))
+                         (walk (second node) next-path :value bound)
+                         (dolist (arm (cddr node))
+                           (walk arm next-path position bound))))
+                      ((when while)
+                       (when (consp (rest node))
+                         (walk (second node) next-path :value bound)
+                         (dolist (body (cddr node))
+                           (walk body next-path :statement bound))))
+                      (progn
+                       (dolist (body (rest node))
+                         (walk body next-path position bound)))
+                      ((set-var set-output set-payload)
+                       (when (consp (cddr node))
+                         (walk (third node) next-path :value bound)))
+                      ((set-buffer-element set-shared-element set-payload-element)
+                       (when (consp (cddr node))
+                         (walk (third node) next-path :value bound))
+                       (when (consp (cdddr node))
+                         (walk (fourth node) next-path :value bound)))
+                      ((set-mesh-vertex set-mesh-primitive)
+                       (when (consp (rest node))
+                         (walk (second node) next-path :value bound)
+                         (dolist (pair (cddr node))
+                           (when (and (consp pair) (consp (rest pair)))
+                             (walk (second pair) next-path :value bound)))))
+                      ((swizzle ash column interpret convert-unit quantity
+                        assume-quantity representation)
+                       (when (consp (rest node))
+                         (walk (second node) next-path :value bound)))
+                      ((bit-cast ldb buffer-element shared-element payload-element)
+                       (when (consp (cddr node))
+                         (walk (third node) next-path :value bound)))
+                      (project-point
+                       (dolist (arg (cddr node))
+                         (walk arg next-path :value bound)))
+                      (otherwise
+                       (dolist (arg (rest node))
+                         (walk arg next-path :value bound)))))))))
+      (walk expanded nil :value nil))
+    (values occurrences wrap-safe)))
+
+(defun wrap-form-with-let* (bindings form)
+  (if (and (consp form) (eq (first form) 'let*))
+      (list* 'let* (append bindings (second form)) (cddr form))
+      (list 'let* bindings form)))
+
+(defun bind-reused-abstraction-arguments (operator arguments expanded)
+  "Invent LET* bindings for compound value arguments spliced multiple times
+into EXPANDED, anchored at each argument's lowest safe common ancestor."
+  (let ((candidates
+          (remove-duplicates
+           (remove-if-not #'shader-abstraction-bindable-argument-p arguments)
+           :test #'eq :from-end t)))
+    (if (or (null candidates) (atom expanded))
+        expanded
+        (multiple-value-bind (occurrences wrap-safe)
+            (analyze-abstraction-expansion expanded candidates)
+          (let ((lca-bindings (make-hash-table :test #'eq))
+                (any-hoisted-p nil))
+            (dolist (arg candidates)
+              (let ((occs (gethash arg occurrences)))
+                (when (>= (length occs) 2)
+                  (let ((arg-symbols (shader-form-referenced-symbols arg)))
+                    (when (every (lambda (occ)
+                                   (and (eq (second occ) :value)
+                                        (null (intersection arg-symbols
+                                                            (third occ)
+                                                            :test #'eq))))
+                                 occs)
+                      (let* ((prefix (longest-common-eq-prefix
+                                      (mapcar #'first occs)))
+                             (lca (find-if (lambda (node)
+                                             (gethash node wrap-safe))
+                                           prefix :from-end t)))
+                        (when (and lca
+                                   (not (and (consp lca)
+                                             (member (first lca) '(when while)
+                                                     :test #'eq)
+                                             (not (some (lambda (occ)
+                                                          (member (second lca)
+                                                                  (first occ)
+                                                                  :test #'eq))
+                                                        occs))))
+                                   (null (intersection
+                                          arg-symbols
+                                          (shader-form-mutated-variables lca)
+                                          :test #'eq))
+                                   (not (and (shader-form-contains-operator-p
+                                              arg *shader-memory-read-operators*)
+                                             (shader-form-contains-operator-p
+                                              lca *shader-memory-write-operators*))))
+                          (let ((name
+                                  (make-symbol
+                                   (format nil "~A-ARG-~D"
+                                           (symbol-name operator)
+                                           (incf *shader-abstraction-arg-counter*)))))
+                            (push (cons arg name) (gethash lca lca-bindings))
+                            (setf any-hoisted-p t)))))))))
+            (if (not any-hoisted-p)
+                expanded
+                (labels ((rewrite (node replacements)
+                           (let ((hit (assoc node replacements :test #'eq)))
+                             (cond
+                               (hit (cdr hit))
+                               ((atom node) node)
+                               (t
+                                (let ((hoisted
+                                        (nreverse
+                                         (copy-list (gethash node lca-bindings)))))
+                                  (if hoisted
+                                      (let* ((new-bindings
+                                               (loop for (arg . name) in hoisted
+                                                     collect
+                                                     (list name
+                                                           (rewrite arg
+                                                                    replacements))))
+                                             (inner-replacements
+                                               (append hoisted replacements))
+                                             (rewritten-node
+                                               (rewrite-children
+                                                node inner-replacements)))
+                                        (wrap-form-with-let*
+                                         new-bindings rewritten-node))
+                                      (rewrite-children node replacements)))))))
+                         (rewrite-children (node replacements)
+                           (let ((op (first node)))
+                             (case op
+                               ((let* let-vars)
+                                (if (and (consp (rest node)) (listp (second node)))
+                                    (list* op
+                                           (loop for binding in (second node)
+                                                 collect
+                                                 (if (and (consp binding)
+                                                          (consp (rest binding)))
+                                                     (list (first binding)
+                                                           (rewrite (second binding)
+                                                                    replacements))
+                                                     binding))
+                                           (mapcar (lambda (form)
+                                                     (rewrite form replacements))
+                                                   (cddr node)))
+                                    node))
+                               (counted-fold
+                                (if (and (consp (rest node)) (listp (second node)))
+                                    (let* ((header (second node))
+                                           (tail (cddddr header))
+                                           (new-tail
+                                             (if (and (consp tail)
+                                                      (eq (first tail) :until)
+                                                      (consp (rest tail)))
+                                                 (list :until
+                                                       (rewrite (second tail)
+                                                                replacements))
+                                                 tail)))
+                                      (list* op
+                                             (list* (first header)
+                                                    (rewrite (second header)
+                                                             replacements)
+                                                    (third header)
+                                                    (rewrite (fourth header)
+                                                             replacements)
+                                                    new-tail)
+                                             (mapcar (lambda (body)
+                                                       (rewrite body replacements))
+                                                     (cddr node))))
+                                    node))
+                               (otherwise
+                                (cons op
+                                      (mapcar (lambda (item)
+                                                (rewrite item replacements))
+                                              (rest node))))))))
+                  (rewrite expanded nil))))))))
+
 (defun expand-shader-source-form (form)
   "Expand all shader abstraction calls nested inside FORM."
-  (cond ((atom form) form)
-        ((and (symbolp (first form)) (shader-abstraction-p (first form)))
-         (expand-shader-source-form
-          (expand-shader-abstraction-call (first form) form)))
-        (t (mapcar #'expand-shader-source-form form))))
+  (if *shader-abstraction-arg-counter*
+      (cond ((atom form) form)
+            ((and (symbolp (first form)) (shader-abstraction-p (first form)))
+             (let* ((operator (first form))
+                    (expanded (expand-shader-abstraction-call operator form))
+                    (bound (bind-reused-abstraction-arguments
+                            operator (rest form) expanded)))
+               (expand-shader-source-form bound)))
+            (t (mapcar #'expand-shader-source-form form)))
+      (let ((*shader-abstraction-arg-counter* 0))
+        (expand-shader-source-form form))))
 
 (define-shader-abstraction shadow-depth-test
     (depth-texture sampler coordinate receiver-depth bias)
@@ -3272,18 +3587,18 @@ shader source form made from core operators or other abstractions."
      texel-size bias radius)
   "Weighted disk PCF with receiver-plane depth correction at every tap."
   (flet ((tap (x y weight)
-           (let ((offset
-                   `(interpret
-                     (* ,texel-size
-                        (vec2 (* ,radius ,x) (* ,radius ,y)))
-                     :quantity :shadow-uv :character :difference)))
-             `(* ,weight
+           `(let* ((offset
+                     (interpret
+                      (* ,texel-size
+                         (vec2 (* ,radius ,x) (* ,radius ,y)))
+                      :quantity :shadow-uv :character :difference)))
+              (* ,weight
                  (shadow-depth-test
                   ,depth-texture ,sampler
-                  (+ ,coordinate ,offset)
+                  (+ ,coordinate offset)
                   (+ ,receiver-depth
                      (interpret
-                      (dot ,receiver-depth-gradient ,offset)
+                      (dot ,receiver-depth-gradient offset)
                       :quantity :shadow-depth :character :difference))
                   ,bias)))))
     `(/ (+
@@ -4845,6 +5160,67 @@ NIL leaves the character to the named definition; T is the historical
                   form (shader-parsing-context-stage context)
                   environment context))))))
 
+(defun shader-expression-trivial-argument-p (expression &optional bound-table)
+  "Whether EXPRESSION is already cheap and compact enough to substitute
+directly at every parameter reference (a literal, a direct reference to a
+non-parameter or already-bound binding/input/uniform, or a swizzle of one)."
+  (typecase expression
+    (shader-literal t)
+    (shader-reference
+     (let ((target (shader-reference-target expression)))
+       (cond ((and bound-table (nth-value 1 (gethash target bound-table))) t)
+             ((typep target 'shader-function-parameter-binding)
+              (shader-expression-trivial-argument-p
+               (shader-binding-expression target) bound-table))
+             (t t))))
+    (shader-call
+     (and (eq (shader-call-operator expression) 'swizzle)
+          (shader-expression-trivial-argument-p
+           (first (shader-call-operands expression)) bound-table)))
+    (t nil)))
+
+(defun shader-parameter-binding-needs-local-p
+    (binding call &optional bound-table)
+  "Whether shader-function parameter BINDING in CALL should be bound once to a
+local variable instead of substituting its argument expression at every use."
+  (let ((argument (shader-binding-expression binding)))
+    (and (not (shader-type-opaque-kind (shader-expression-type argument)))
+         (not (shader-expression-trivial-argument-p argument bound-table))
+         (let ((uses 0)
+               (in-loop-p nil))
+           (labels ((walk (expression inside-loop-p)
+                      (typecase expression
+                        (shader-reference
+                         (when (eq (shader-reference-target expression) binding)
+                           (incf uses)
+                           (when inside-loop-p
+                             (setf in-loop-p t))))
+                        (shader-counted-fold
+                         (walk (lang:arithmetic-counted-fold-count expression)
+                               inside-loop-p)
+                         (walk (lang:arithmetic-counted-fold-initial expression)
+                               inside-loop-p)
+                         (when (lang:arithmetic-counted-fold-until expression)
+                           (walk (lang:arithmetic-counted-fold-until expression) t))
+                         (walk (lang:arithmetic-counted-fold-update expression) t))
+                        (shader-let
+                         (dolist (local (shader-function-call-bindings expression))
+                           (walk (shader-binding-expression local) inside-loop-p))
+                         (walk (shader-function-call-result expression)
+                               inside-loop-p))
+                        (shader-function-call
+                         (dolist (arg (shader-function-call-arguments expression))
+                           (walk arg inside-loop-p)))
+                        (t
+                         (dolist (child (shader-expression-children expression))
+                           (walk child inside-loop-p))))))
+             (dolist (local (shader-function-call-bindings call))
+               (unless (typep local 'shader-function-parameter-binding)
+                 (walk (shader-binding-expression local) nil)))
+             (walk (shader-function-call-result call) nil))
+           (or (>= uses 2)
+               (and (>= uses 1) in-loop-p))))))
+
 (defun collect-shader-bindings (bindings statements)
   "Hoist inline-function lexical bindings in dependency order.
 
@@ -4880,7 +5256,9 @@ evaluate work which the condition excludes."
                              (shader-function-call-arguments expression))
                       (visit argument hoist-p))
                     (dolist (binding (shader-function-call-bindings expression))
-                      (if (typep binding 'shader-function-parameter-binding)
+                      (if (and (typep binding 'shader-function-parameter-binding)
+                               (not (shader-parameter-binding-needs-local-p
+                                     binding expression seen)))
                           (visit (shader-binding-expression binding) hoist-p)
                           (add-binding binding hoist-p)))
                     (visit (shader-function-call-result expression) hoist-p)))
@@ -5054,7 +5432,8 @@ evaluate work which the condition excludes."
                 :reason :mesh-workgroups-not-uniform))))))
 
 (defun parse-shader-specification (name options body)
-  (let* ((stage (getf options :stage))
+  (let* ((*shader-abstraction-arg-counter* 0)
+         (stage (getf options :stage))
          (expanded-body (mapcar #'expand-shader-source-form body))
          (inputs (mapcar (lambda (form)
                            (parse-interface-declaration form :input))

@@ -158,6 +158,7 @@
            #:shader-function-call-arguments
            #:shader-function-call-bindings
            #:shader-function-call-result
+           #:shader-parameter-binding-needs-local-p
            #:shader-conditional
            #:shader-counted-fold
            #:shader-map-application
@@ -395,6 +396,7 @@
            #:shader-bit-field-size
            #:shader-bit-field-position
            #:shader-semantic-sentences
+           #:*emit-unannotated-comments*
            #:shader-expression-uniformity
            #:shader-expression-workgroup-uniform-p
            #:define-shader

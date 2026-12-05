@@ -497,8 +497,11 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
           (unwind-protect
                (progn
                  (dolist (binding (shader:shader-function-call-bindings expression))
-                   (unless (or (typep binding
-                                      'shader:shader-function-parameter-binding)
+                   (unless (or (and (typep binding
+                                           'shader:shader-function-parameter-binding)
+                                    (not (shader:shader-parameter-binding-needs-local-p
+                                          binding expression
+                                          (msl-context-references context))))
                                (nth-value 1
                                  (gethash binding
                                           (msl-context-references context))))

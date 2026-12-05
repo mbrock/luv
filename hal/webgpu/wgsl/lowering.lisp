@@ -614,8 +614,10 @@ binding of one stands for the resource it names."
                (progn
                  (dolist (binding
                           (shader:shader-function-call-bindings expression))
-                   (unless (or (typep binding
-                                      'shader:shader-function-parameter-binding)
+                   (unless (or (and (typep binding
+                                           'shader:shader-function-parameter-binding)
+                                    (not (shader:shader-parameter-binding-needs-local-p
+                                          binding expression references)))
                                (nth-value 1 (gethash binding references)))
                      (push binding local-bindings)
                      (setf local-statements

@@ -717,12 +717,51 @@ be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
 
 ;;; Writing.
 
+(defun file-text-matches-p (pathname text)
+  (and (probe-file pathname)
+       (ignore-errors
+         (string= text (uiop:read-file-string pathname :external-format :utf-8)))))
+
 (defun write-text-file (pathname text)
-  (with-open-file (stream pathname :direction :output
-                                   :if-exists :supersede
-                                   :if-does-not-exist :create
-                                   :external-format :utf-8)
-    (write-string text stream))
+  "Write TEXT to PATHNAME when missing or changed, preserving its timestamp
+when identical so Ninja's restat skips unchanged downstream rebuilds."
+  (unless (file-text-matches-p pathname text)
+    (with-open-file (stream pathname :direction :output
+                                     :if-exists :supersede
+                                     :if-does-not-exist :create
+                                     :external-format :utf-8)
+      (write-string text stream)))
+  pathname)
+
+(defun spir-v-bytes (words)
+  (let ((bytes (make-array (* 4 (length words))
+                           :element-type '(unsigned-byte 8))))
+    (loop for word across words
+          for index from 0 by 4
+          do (setf (aref bytes index) (ldb (byte 8 0) word)
+                   (aref bytes (+ index 1)) (ldb (byte 8 8) word)
+                   (aref bytes (+ index 2)) (ldb (byte 8 16) word)
+                   (aref bytes (+ index 3)) (ldb (byte 8 24) word)))
+    bytes))
+
+(defun file-bytes-match-p (pathname bytes)
+  (and (probe-file pathname)
+       (ignore-errors
+         (with-open-file (stream pathname :element-type '(unsigned-byte 8))
+           (and (= (file-length stream) (length bytes))
+                (let ((existing (make-array (length bytes)
+                                            :element-type '(unsigned-byte 8))))
+                  (read-sequence existing stream)
+                  (equalp existing bytes)))))))
+
+(defun write-spir-v-file (words pathname)
+  (let ((bytes (spir-v-bytes words)))
+    (unless (file-bytes-match-p pathname bytes)
+      (with-open-file (stream pathname :direction :output
+                                       :if-exists :supersede
+                                       :if-does-not-exist :create
+                                       :element-type '(unsigned-byte 8))
+        (write-sequence bytes stream))))
   pathname)
 
 (defun write-compiled-program (compiled directory)
@@ -745,7 +784,7 @@ Return the written pathnames."
                     (hlsl:hlsl-document-source
                      (compiled-stage-hlsl compiled-stage))))
           (when (compiled-stage-spir-v compiled-stage)
-            (push (spv:write-spir-v
+            (push (write-spir-v-file
                    (compiled-stage-spir-v compiled-stage)
                    (merge-pathnames (stage-file-name compiled stage "spv")
                                     directory))

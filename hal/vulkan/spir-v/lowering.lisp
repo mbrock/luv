@@ -1804,6 +1804,12 @@ OpShift* wants as many count components as value components."
 
 (defmethod lower-shader-expression-value
     (context (expression shader-function-call))
+  ;; Lower reused or loop-used parameter arguments once in the enclosing block
+  ;; so their SSA values dominate every branch and fold inside the body.
+  (dolist (binding (shader-function-call-bindings expression))
+    (when (and (typep binding 'shader-function-parameter-binding)
+               (shader-parameter-binding-needs-local-p binding expression))
+      (lower-shader-expression context (shader-binding-expression binding))))
   (let* ((result (shader-function-call-result expression))
          (value (lower-shader-expression context result)))
     (alias-shader-expression context expression result)

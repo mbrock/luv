@@ -161,6 +161,10 @@
 (defmethod shader-origin-quantity-layout ((origin shader-resource))
   (shader-resource-sample-quantity-layout origin))
 
+(defvar *emit-unannotated-comments* t
+  "When NIL, omit the boilerplate unannotated-value comment while keeping real
+quantity and layout annotations.")
+
 (defun shader-semantic-sentences (origin &key sampled-p unannotated-p)
   "Return English sentences saying what ORIGIN's value means.
 ORIGIN is a declaration, binding, output assignment, or resource.  SAMPLED-P
@@ -170,4 +174,5 @@ describes a texture's sampled lanes; UNANNOTATED-P admits a raw value."
     (cond
       (specification (list (semantic-quantity-sentence specification)))
       (layout (semantic-layout-sentences layout :sampled-p sampled-p))
-      (unannotated-p (list "This numeric value has no quantity annotation.")))))
+      ((and unannotated-p *emit-unannotated-comments*)
+       (list "This numeric value has no quantity annotation.")))))

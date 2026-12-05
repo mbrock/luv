@@ -3,7 +3,7 @@
 (in-package #:luv.shaderc)
 
 (defparameter *usage*
-  "Usage: luv-shaderc --out DIR [--target msl|hlsl|spirv|wgsl]... FILE.lisp...
+  "Usage: luv-shaderc --out DIR [--compact] [--target msl|hlsl|spirv|wgsl]... FILE.lisp...
 
 Compile every DEFINE-SHADER-PROGRAM in the given files.  For a program NAME
 it writes, into DIR:
@@ -21,12 +21,13 @@ it writes, into DIR:
 
 Files are read in package LUV.SHADER-USER, which uses COMMON-LISP and the
 shader language, unless they say IN-PACKAGE.  Without --target, every
-language is written.
+language is written.  --compact omits boilerplate comments on unannotated
+numeric values while keeping quantity annotations.
 ")
 
 (defun parse-command-line (arguments)
-  "Return the output directory, the targets, and the source files."
-  (let ((directory nil) (targets nil) (files nil))
+  "Return the output directory, the targets, the source files, and compact-p."
+  (let ((directory nil) (targets nil) (files nil) (compact-p nil))
     (loop while arguments
           do (let ((argument (pop arguments)))
                (cond
@@ -37,6 +38,8 @@ language is written.
                   (setf directory
                         (or (pop arguments)
                             (shaderc-fail "~A needs a directory." argument))))
+                 ((string= argument "--compact")
+                  (setf compact-p t))
                  ((string= argument "--target")
                   (let ((target (pop arguments)))
                     (pushnew
@@ -58,7 +61,8 @@ language is written.
       (shaderc-fail "No shader source files.~%~%~A" *usage*))
     (values directory
             (or (nreverse targets) *targets*)
-            (nreverse files))))
+            (nreverse files)
+            compact-p)))
 
 (defun report-failure (condition &optional (stream *error-output*))
   (let ((*print-pretty* t)
@@ -83,15 +87,16 @@ language is written.
                               (lambda (condition)
                                 (report-failure condition stream)
                                 (uiop:quit 1)))))
-        (multiple-value-bind (directory targets files)
+        (multiple-value-bind (directory targets files compact-p)
             (parse-command-line (uiop:command-line-arguments))
-          (multiple-value-bind (programs written)
-              (compile-shader-files files :directory directory
-                                          :targets targets)
-            (format t "luv-shaderc: ~D program~:P, ~D file~:P in ~A~%"
-                    (length programs) (length written)
-                    (uiop:native-namestring
-                     (uiop:ensure-directory-pathname directory)))))
+          (let ((shader:*emit-unannotated-comments* (not compact-p)))
+            (multiple-value-bind (programs written)
+                (compile-shader-files files :directory directory
+                                            :targets targets)
+              (format t "luv-shaderc: ~D program~:P, ~D file~:P in ~A~%"
+                      (length programs) (length written)
+                      (uiop:native-namestring
+                       (uiop:ensure-directory-pathname directory))))))
         (uiop:quit 0))
     (sb-sys:interactive-interrupt ()
       (uiop:quit 130))))

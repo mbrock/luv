@@ -1174,3 +1174,123 @@ bind COMPILED to it, and run BODY."
                (shader:workgroup-barrier)
                (shader:set-var k (- k (shader:uint 1)))))))
         shader:shader-language-error))
+
+(defun count-substring (needle haystack)
+  (loop with step = (length needle)
+        for position = (search needle haystack)
+          then (search needle haystack :start2 (+ position step))
+        while position
+        count t))
+
+(define-test reused-abstraction-arguments-invent-let-bindings
+  ;; A compound argument spliced multiple times into an abstraction's
+  ;; expansion must be evaluated once via an invented LET* rather than
+  ;; duplicated, while single-use lazy guards and branch-local reuses keep
+  ;; their control dependence intact.
+  (shader:define-shader-abstraction triple-splice (v)
+    `(+ (* ,v ,v) ,v))
+  (shader:define-shader-abstraction guarded-double (flag v)
+    `(if ,flag (+ ,v ,v) 0.0))
+  (shader:define-shader-abstraction lazy-only-where (test zero body)
+    `(if ,test ,body ,zero))
+  (let* ((specification
+           (stage-probe 'abstraction-binding-fragment :fragment
+                        :inputs '((x :float :location 0))
+                        :outputs '((color :float :location 0))
+                        :body '(shader:set-output color
+                                (+ (triple-splice (+ (sin x) 1.0))
+                                   (guarded-double (> x 0.0) (sqrt x))
+                                   (lazy-only-where (< x 0.0) 0.0 (cos x))))))
+         (sources (list (luv.msl:msl-document-source
+                         (luv.msl:compile-msl specification))
+                        (hlsl:hlsl-document-source
+                         (hlsl:compile-hlsl specification))
+                        (wgsl:wgsl-document-source
+                         (wgsl:compile-wgsl specification)))))
+    (dolist (source sources)
+      (is = 1 (count-substring "sin(" source))
+      (is = 1 (count-substring "sqrt(" source))
+      (is = 1 (count-substring "cos(" source))
+      ;; guarded-double must bind (sqrt x) inside the (> x 0.0) arm.
+      (let ((branch (search "if (" source))
+            (root (search "sqrt(" source))
+            (alternative (search "else" source)))
+        (true (and branch root alternative (< branch root alternative)))))
+    ;; SPIR-V also emits sin, sqrt, and cos once each.
+    (let* ((module (spv:shader-lowering-module
+                    (shader:lower-shader-specification :spir-v specification)))
+           (instructions (spv:lower-spir-v module)))
+      (is = 3 (count "EXT-INST" instructions
+                     :key (lambda (instruction)
+                            (symbol-name (spv:instruction-name instruction)))
+                     :test #'string=)))))
+
+(define-test nested-shader-functions-bind-reused-parameters-once
+  ;; Nested calls to a multi-use shader function (like a pairwise reduction)
+  ;; must bind non-trivial parameters once instead of expanding exponentially.
+  (shader:define-shader-function pick-nearer (a b)
+    (shader:mix a b (shader:step (shader:swizzle a :z) (shader:swizzle b :z))))
+  (shader:define-shader-function fold-uses-param (v)
+    (shader:counted-fold (i 3.0 acc 0.0) (+ acc v)))
+  (let* ((taps (loop for k from 0 below 6
+                     collect `(shader:vec3 (sin (+ x ,(float k)))
+                                           (cos (+ x ,(float k)))
+                                           (abs (- x ,(float k))))))
+         (reduced (reduce (lambda (a b) `(pick-nearer ,a ,b)) taps))
+         (specification
+           (stage-probe 'nested-fn-fragment :fragment
+                        :inputs '((x :float :location 0))
+                        :outputs '((color :vec4 :location 0))
+                        :body `(let* ((best ,reduced)
+                                      (total (fold-uses-param (sqrt (abs x)))))
+                                 (shader:set-output color
+                                                    (shader:vec4 best total)))))
+         (sources (list (luv.msl:msl-document-source
+                         (luv.msl:compile-msl specification))
+                        (hlsl:hlsl-document-source
+                         (hlsl:compile-hlsl specification))
+                        (wgsl:wgsl-document-source
+                         (wgsl:compile-wgsl specification)))))
+    (dolist (source sources)
+      ;; Exactly 6 sin/cos calls (one per tap), never 2^5 duplicated copies.
+      (is = 6 (count-substring "sin(" source))
+      (is = 6 (count-substring "cos(" source))
+      ;; fold-uses-param hoists (sqrt (abs x)) out of the loop.
+      (let ((root (search "sqrt(" source))
+            (loop-start (search "for (" source)))
+        (true (and root loop-start (< root loop-start)))))
+    (stage-probe 'nested-fn-vertex :vertex
+                 :inputs '((index :uint :built-in :vertex-index))
+                 :outputs '((position :vec4 :built-in :position)
+                            (x :float :location 0))
+                 :body '(let* ((p (float index)))
+                          (shader:set-output position (shader:vec4 p 0.0 0.0 1.0))
+                          (shader:set-output x p)))
+    (let ((compiled (shaderc:compile-shader-program
+                     (probe-program :vertex 'nested-fn-vertex
+                                    :fragment 'nested-fn-fragment))))
+      (with-scratch-directory (directory)
+        (shaderc:write-compiled-program compiled directory)
+        (is equal nil (native-diagnostics directory "probe_program" "fragment"))
+        (is eq nil (wgsl-program-diagnostics directory))
+        (let ((spv-path (merge-pathnames "probe_program.fragment.spv" directory)))
+          (when (tool-available-p "spirv-val" "--version")
+            (is eq nil (run-tool
+                        (list "spirv-val" "--target-env" "vulkan1.0"
+                              (uiop:native-namestring spv-path))))))))))
+
+(define-test shaderc-compact-and-write-if-changed
+  (let* ((shader:*emit-unannotated-comments* nil)
+         (compiled (shaderc:compile-shader-program
+                    (shader:make-shader-program
+                     'compact-probe '(:compute compute-loops-and-clz))))
+         (stage (first (shaderc:compiled-program-stages compiled)))
+         (msl (luv.msl:msl-document-source (shaderc:compiled-stage-msl stage))))
+    (false (search "This numeric value has no quantity annotation." msl))
+    (with-scratch-directory (directory)
+      (shaderc:write-compiled-program compiled directory)
+      (let* ((header (merge-pathnames "compact_probe.hh" directory))
+             (before (file-write-date header)))
+        (sleep 1)
+        (shaderc:write-compiled-program compiled directory)
+        (is = before (file-write-date header))))))
