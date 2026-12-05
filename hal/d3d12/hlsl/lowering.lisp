@@ -160,6 +160,14 @@ initializer lists only in declarations, not in expressions."))
    (value :initarg :value :reader hlsl-buffer-store-value)
    (origin :initarg :origin :reader hlsl-buffer-store-origin)))
 
+(defclass hlsl-helper-function-declaration ()
+  ((return-type :initarg :return-type :reader hlsl-helper-return-type)
+   (name :initarg :name :reader hlsl-helper-name)
+   (parameters :initarg :parameters :reader hlsl-helper-parameters)
+   (statements :initarg :statements :reader hlsl-helper-statements)
+   (result :initarg :result :reader hlsl-helper-result)
+   (origin :initarg :origin :reader hlsl-helper-origin)))
+
 (defclass hlsl-entry-point ()
   ((stage :initarg :stage :reader hlsl-entry-point-stage)
    (workgroup-size
@@ -212,7 +220,7 @@ initializer lists only in declarations, not in expressions."))
    (fold-counter :initform 0 :accessor hlsl-context-fold-counter)
    (local-names
     :initform (make-hash-table :test #'equal)
-    :reader hlsl-context-local-names
+    :accessor hlsl-context-local-names
     :documentation
     "Local names declared so far, so a nested LET* never redeclares one.")
    (temporary-counter
@@ -511,6 +519,17 @@ inside the same function scope must be."
 
 (defmethod lower-hlsl-expression
     ((context hlsl-lowering-context) (expression shader:shader-function-call))
+  (let ((helper (shader:shader-function-call-helper expression)))
+    (when helper
+      (let* ((arguments
+               (mapcar (lambda (argument)
+                         (hlsl-text (lower-hlsl-expression context argument)))
+                       (shader:shader-function-call-arguments expression)))
+             (text (format nil "~A(~{~A~^, ~})"
+                           (hlsl-identifier (shader:shader-object-name helper))
+                           arguments)))
+        (return-from lower-hlsl-expression
+          (note-hlsl-occurrence context expression text)))))
   (multiple-value-bind (cached-result cached-p)
       (gethash expression (hlsl-context-function-call-results context))
     (if cached-p
@@ -1602,6 +1621,22 @@ the contract numbers them together although HLSL registers would not clash."
           (hlsl-resource-name declaration)
           (hlsl-resource-register declaration)))
 
+(defmethod write-hlsl-declaration
+    ((declaration hlsl-helper-function-declaration) stream)
+  (format stream "static ~A ~A(~{~A~^, ~}) {~%"
+          (hlsl-helper-return-type declaration)
+          (hlsl-helper-name declaration)
+          (mapcar (lambda (parameter)
+                    (format nil "~A ~A"
+                            (hlsl-parameter-type parameter)
+                            (hlsl-parameter-name parameter)))
+                  (hlsl-helper-parameters declaration)))
+  (let ((*hlsl-indentation* 1))
+    (dolist (statement (hlsl-helper-statements declaration))
+      (write-hlsl-statement statement stream)))
+  (format stream "  return ~A;~%}~%"
+          (hlsl-text (hlsl-helper-result declaration))))
+
 (defun write-hlsl-entry-point (entry-point stream)
   (when (hlsl-entry-point-workgroup-size entry-point)
     (format stream "[numthreads(~{~D~^, ~})]~%"
@@ -1643,6 +1678,62 @@ the contract numbers them together although HLSL registers would not clash."
   (loop for binding in (shader:shader-specification-bindings specification)
         ;; A LET* may rebind a name, which one scope cannot redeclare.
         nconc (lower-hlsl-local-binding context binding :unique t)))
+
+(defun lower-hlsl-helper-function (context helper)
+  "Lower one outlined SHADER-HELPER-FUNCTION in an isolated function scope."
+  (let ((saved-references (hlsl-context-references context))
+        (saved-call-results (hlsl-context-function-call-results context))
+        (saved-pending (hlsl-context-pending-statements context))
+        (saved-local-names (hlsl-context-local-names context))
+        (saved-fold-counter (hlsl-context-fold-counter context))
+        (saved-temp-counter (hlsl-context-temporary-counter context)))
+    (unwind-protect
+         (progn
+           (setf (hlsl-context-references context) (make-hash-table :test #'eq)
+                 (hlsl-context-function-call-results context) (make-hash-table :test #'eq)
+                 (hlsl-context-pending-statements context) nil
+                 (hlsl-context-local-names context) (make-hash-table :test #'equal)
+                 (hlsl-context-fold-counter context) 0
+                 (hlsl-context-temporary-counter context) 0)
+           (let* ((parameters
+                    (loop for parameter in (shader:shader-helper-function-parameters helper)
+                          for name = (hlsl-local-name
+                                      context
+                                      (hlsl-identifier (shader:shader-object-name parameter))
+                                      t)
+                          do (setf (gethash parameter (hlsl-context-references context)) name)
+                          collect (make-instance
+                                   'hlsl-parameter
+                                   :type (hlsl-type-name
+                                          (shader:shader-declaration-type parameter)
+                                          (shader:shader-object-source-form parameter))
+                                   :name name :origin parameter)))
+                  (binding-statements
+                    (loop for binding in (shader:shader-helper-function-bindings helper)
+                          nconc (lower-hlsl-local-binding context binding :unique t)))
+                  (result
+                    (lower-hlsl-expression
+                     context (shader:shader-helper-function-result helper)))
+                  (result-pending (drain-hlsl-pending-statements context)))
+             (make-instance
+              'hlsl-helper-function-declaration
+              :return-type (hlsl-type-name
+                            (shader:shader-helper-function-return-type helper)
+                            (shader:shader-object-source-form helper))
+              :name (hlsl-identifier (shader:shader-object-name helper))
+              :parameters parameters
+              :statements (nconc binding-statements result-pending)
+              :result result :origin helper)))
+      (setf (hlsl-context-references context) saved-references
+            (hlsl-context-function-call-results context) saved-call-results
+            (hlsl-context-pending-statements context) saved-pending
+            (hlsl-context-local-names context) saved-local-names
+            (hlsl-context-fold-counter context) saved-fold-counter
+            (hlsl-context-temporary-counter context) saved-temp-counter))))
+
+(defun lower-hlsl-helper-functions (context specification)
+  (mapcar (lambda (helper) (lower-hlsl-helper-function context helper))
+          (shader:shader-specification-helper-functions specification)))
 
 (defun lower-hlsl-traditional-specification
     (context entry-point-name interface)
@@ -1788,9 +1879,12 @@ declarations, so the pixel input signature mirrors it exactly."
             (lower-hlsl-compute-specification context entry-point-name)
             (lower-hlsl-traditional-specification
              context entry-point-name interface))
-      (setf declarations
-            (check-hlsl-structure-names
-             (append (hlsl-struct-declarations specification) declarations)))
+      (let ((helpers (lower-hlsl-helper-functions context specification)))
+        (setf declarations
+              (append
+               (check-hlsl-structure-names
+                (append (hlsl-struct-declarations specification) declarations))
+               helpers)))
       (maphash (lambda (expression occurrences)
                  (setf (gethash expression
                                 (hlsl-context-expression-occurrences context))

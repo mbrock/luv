@@ -37,6 +37,10 @@
                    :accessor context-array-type-ids)
    (bool-vector-type-ids :initform (make-hash-table :test #'eql)
                          :accessor context-bool-vector-type-ids)
+   (function-type-ids :initform (make-hash-table :test #'equal)
+                      :accessor context-function-type-ids)
+   (helper-function-ids :initform (make-hash-table :test #'eq)
+                        :accessor context-helper-function-ids)
    (uniform-struct-ids :initform (make-hash-table :test #'eq)
                        :accessor context-uniform-struct-ids)
    (stage :initform nil :accessor context-stage)
@@ -1804,6 +1808,17 @@ OpShift* wants as many count components as value components."
 
 (defmethod lower-shader-expression-value
     (context (expression shader-function-call))
+  (let ((helper (shader-function-call-helper expression)))
+    (when helper
+      (let* ((helper-id (gethash helper (context-helper-function-ids context)))
+             (argument-ids
+               (mapcar (lambda (argument)
+                         (lower-shader-expression context argument))
+                       (shader-function-call-arguments expression))))
+        (return-from lower-shader-expression-value
+          (emit-value-instruction
+           context expression (shader-expression-type expression)
+           'function-call (cons helper-id argument-ids))))))
   ;; Lower reused or loop-used parameter arguments once in the enclosing block
   ;; so their SSA values dominate every branch and fold inside the body.
   (dolist (binding (shader-function-call-bindings expression))
@@ -2247,6 +2262,95 @@ OpShift* wants as many count components as value components."
               :literals (list
                          (shader-mesh-output-max-primitives mesh-output)))))))))))
 
+(defun ensure-function-type-id (context return-type-id parameter-type-ids)
+  "Return the memoized OpTypeFunction ID for RETURN-TYPE-ID and PARAMETER-TYPE-IDS."
+  (let ((key (cons return-type-id parameter-type-ids)))
+    (or (gethash key (context-function-type-ids context))
+        (let ((id (fresh-shader-id context "FUNCTION-TYPE")))
+          (setf (gethash key (context-function-type-ids context)) id)
+          (append-context-form
+           'type-declarations context
+           (list* id 'type-function return-type-id parameter-type-ids))
+          id))))
+
+(defun lower-spir-v-helper-function (context helper)
+  "Lower one outlined SHADER-HELPER-FUNCTION to a SPIR-V-FUNCTION-DEFINITION."
+  (let* ((return-type-id
+           (ensure-shader-type-id
+            context (shader-helper-function-return-type helper)))
+         (parameter-type-ids
+           (mapcar (lambda (parameter)
+                     (ensure-shader-type-id
+                      context (shader-declaration-type parameter)))
+                   (shader-helper-function-parameters helper)))
+         (function-type-id
+           (ensure-function-type-id context return-type-id parameter-type-ids))
+         (function-id (fresh-shader-id context (shader-object-name helper)))
+         (entry-id (fresh-shader-id
+                    context (format nil "~A-ENTRY" (shader-object-name helper))))
+         (saved-direct (context-direct-values context))
+         (saved-loaded-values (context-loaded-values context))
+         (saved-loaded-blocks (context-loaded-blocks context))
+         (saved-loaded-instructions (context-loaded-instructions context))
+         (saved-expression-values (context-expression-values context))
+         (saved-map-components (context-map-component-values context))
+         (saved-fold-values (context-fold-values context))
+         (saved-function-variables (context-function-variables context))
+         (saved-basic-blocks (context-basic-blocks context))
+         (saved-current-block (context-current-block context)))
+    (setf (gethash helper (context-helper-function-ids context)) function-id)
+    (unwind-protect
+         (progn
+           (setf (context-direct-values context) (make-hash-table :test #'eq)
+                 (context-loaded-values context) (make-hash-table :test #'eq)
+                 (context-loaded-blocks context) (make-hash-table :test #'eq)
+                 (context-loaded-instructions context) (make-hash-table :test #'eq)
+                 (context-expression-values context) (make-hash-table :test #'eq)
+                 (context-map-component-values context) (make-hash-table :test #'eq)
+                 (context-fold-values context) (make-hash-table :test #'eq)
+                 (context-function-variables context) nil
+                 (context-basic-blocks context) nil
+                 (context-current-block context) nil)
+           (let ((parameter-instructions
+                   (loop for parameter in (shader-helper-function-parameters helper)
+                         for type-id in parameter-type-ids
+                         for param-id = (fresh-shader-id
+                                         context (shader-object-name parameter))
+                         do (setf (gethash parameter (context-direct-values context))
+                                  param-id)
+                         collect (list param-id 'function-parameter type-id))))
+             (begin-shader-basic-block context entry-id)
+             (dolist (binding (shader-helper-function-bindings helper))
+               (let ((expression (shader-binding-expression binding)))
+                 (when (shader-expression-materialized-p expression)
+                   (lower-shader-expression context expression))))
+             (let ((result-id
+                     (lower-shader-expression
+                      context (shader-helper-function-result helper))))
+               (when (context-function-variables context)
+                 (let ((entry-block (first (context-basic-blocks context))))
+                   (setf (spir-v-basic-block-instructions entry-block)
+                         (nconc (nreverse (context-function-variables context))
+                                (spir-v-basic-block-instructions entry-block)))))
+               (emit-shader-instruction context nil (list 'return-value result-id))
+               (make-instance
+                'spir-v-function-definition
+                :result-id function-id
+                :return-type return-type-id
+                :function-type function-type-id
+                :parameters parameter-instructions
+                :basic-blocks (context-basic-blocks context)))))
+      (setf (context-direct-values context) saved-direct
+            (context-loaded-values context) saved-loaded-values
+            (context-loaded-blocks context) saved-loaded-blocks
+            (context-loaded-instructions context) saved-loaded-instructions
+            (context-expression-values context) saved-expression-values
+            (context-map-component-values context) saved-map-components
+            (context-fold-values context) saved-fold-values
+            (context-function-variables context) saved-function-variables
+            (context-basic-blocks context) saved-basic-blocks
+            (context-current-block context) saved-current-block))))
+
 (defun compile-shader-specification (specification
                                      &key (entry-point-name "main")
                                           resource-binding)
@@ -2268,11 +2372,14 @@ binding, for hosts whose binding families share one descriptor set."
                             (typep resource 'shader-storage-buffer))
                           (shader-specification-resources specification)))
          (entry-id (reserve-shader-id context "ENTRY"))
-         (function-type-id (reserve-shader-id context "FUNCTION-TYPE")))
+         (function-type-id (ensure-function-type-id context void-id nil))
+         (helper-definitions nil))
     (setf (context-stage context) (shader-specification-stage specification))
+    (setf helper-definitions
+          (mapcar (lambda (helper)
+                    (lower-spir-v-helper-function context helper))
+                  (shader-specification-helper-functions specification)))
     (begin-shader-basic-block context entry-id)
-    (append-context-form 'type-declarations context
-                         (list function-type-id 'type-function void-id))
     (dolist (declaration (shader-specification-inputs specification))
       (if (eq :workgroup-size (shader-interface-built-in declaration))
           (register-workgroup-size-value
@@ -2359,13 +2466,15 @@ binding, for hosts whose binding families share one descriptor set."
                       (context-constant-declarations context)
                       (context-variable-declarations context))
               :function-definitions
-              (list
-               (make-instance
-                'spir-v-function-definition
-                :result-id main-id :return-type void-id
-                :function-type function-type-id
-                :basic-blocks
-                (context-basic-blocks context)))))
+              (append
+               helper-definitions
+               (list
+                (make-instance
+                 'spir-v-function-definition
+                 :result-id main-id :return-type void-id
+                 :function-type function-type-id
+                 :basic-blocks
+                 (context-basic-blocks context))))))
            (lowering
              (make-instance
               'shader-lowering

@@ -666,9 +666,56 @@ leaves it again while retaining the semantic operand in the expression graph."))
 
 (defclass shader-function-call
     (shader-expression lang:arithmetic-function-call)
-  ()
+  ((helper-function
+    :initform nil
+    :accessor shader-function-call-helper))
   (:documentation
-   "An inspectable typed call whose body is inlined during backend lowering."))
+   "An inspectable typed call inlined or outlined as a helper during lowering."))
+
+(defclass shader-helper-parameter (shader-variable-declaration)
+  ((quantity-checked-p
+    :initarg :quantity-checked-p
+    :initform nil
+    :reader shader-helper-parameter-quantity-checked-p))
+  (:documentation
+   "A formal parameter of an outlined GPU helper function specialization."))
+
+(defclass shader-helper-function (shader-named-object)
+  ((helper-name
+    :initarg :helper-name
+    :initform nil
+    :accessor shader-helper-function-name)
+   (definition
+    :initarg :definition
+    :reader shader-helper-function-definition)
+   (parameters
+    :initarg :parameters
+    :initform nil
+    :reader shader-helper-function-parameters)
+   (bindings
+    :initarg :bindings
+    :initform nil
+    :accessor shader-helper-function-bindings)
+   (result
+    :initarg :result
+    :reader shader-helper-function-result)
+   (return-type
+    :initarg :return-type
+    :reader shader-helper-function-return-type)
+   (quantity-specification
+    :initarg :quantity-specification
+    :initform nil
+    :reader shader-helper-function-quantity-specification)
+   (quantity-layout
+    :initarg :quantity-layout
+    :initform nil
+    :reader shader-helper-function-quantity-layout))
+  (:documentation
+   "A monomorphized, closed GPU helper function emitted once per stage."))
+
+(defmethod shader-object-name ((helper shader-helper-function))
+  (or (shader-helper-function-name helper)
+      (call-next-method)))
 
 (defclass shader-let (shader-function-call)
   ()
@@ -786,6 +833,10 @@ lexical bindings and result lower exactly as an inlined function's do."))
 (defmethod lang:arithmetic-reference-target-name
     ((target shader-named-object))
   (shader-object-name target))
+
+(defmethod lang:arithmetic-reference-target-quantity-checked-p
+    ((target shader-helper-parameter))
+  (shader-helper-parameter-quantity-checked-p target))
 
 (defmethod lang:arithmetic-reference-target-quantity-checked-p
     ((target shader-variable-declaration))
@@ -1167,6 +1218,10 @@ ordering also covers storage buffers and storage textures."))
     :initarg :bindings
     :initform nil
     :reader shader-specification-bindings)
+   (helper-functions
+    :initarg :helper-functions
+    :initform nil
+    :reader shader-specification-helper-functions)
    (statements
     :initarg :statements
     :initform nil
@@ -1443,6 +1498,10 @@ ordering also covers storage buffers and storage textures."))
                  (setf (gethash expression seen) t)
                  (push expression expressions)
                  (mapc #'visit (shader-expression-children expression)))))
+      (dolist (helper (shader-specification-helper-functions specification))
+        (dolist (binding (shader-helper-function-bindings helper))
+          (visit (shader-binding-expression binding)))
+        (visit (shader-helper-function-result helper)))
       (dolist (binding (shader-specification-bindings specification))
         (visit (shader-binding-expression binding)))
       (dolist (statement (shader-specification-statements specification))
@@ -2956,6 +3015,14 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
 (defmethod shader-expression-form ((expression shader-struct-field-read))
   (shader-expression-source-form expression))
 
+(defmethod lang:arithmetic-expression-form
+    ((expression shader-struct-construction))
+  (shader-expression-source-form expression))
+
+(defmethod lang:arithmetic-expression-form
+    ((expression shader-struct-field-read))
+  (shader-expression-source-form expression))
+
 ;;; Structure values and their fields are raw representations, like buffer
 ;;; elements: a field means something once a shader interprets it.
 (defmethod shader-expression-quantity-checked-p
@@ -3073,6 +3140,13 @@ the structures it contains, so a target can declare them in order."
       (dolist (resource (shader-specification-resources specification))
         (when (typep resource 'shader-storage-buffer)
           (note-type (shader-storage-buffer-element-type resource))))
+      (dolist (helper (shader-specification-helper-functions specification))
+        (dolist (parameter (shader-helper-function-parameters helper))
+          (note-type (shader-declaration-type parameter)))
+        (note-type (shader-helper-function-return-type helper))
+        (dolist (binding (shader-helper-function-bindings helper))
+          (visit (shader-binding-expression binding)))
+        (visit (shader-helper-function-result helper)))
       (dolist (binding (shader-specification-bindings specification))
         (visit (shader-binding-expression binding)))
       (dolist (statement (shader-specification-statements specification))
@@ -5221,7 +5295,7 @@ local variable instead of substituting its argument expression at every use."
            (or (>= uses 2)
                (and (>= uses 1) in-loop-p))))))
 
-(defun collect-shader-bindings (bindings statements)
+(defun collect-shader-bindings (bindings statements &optional expressions)
   "Hoist inline-function lexical bindings in dependency order.
 
 The bindings remain typed objects owned by each SHADER-FUNCTION-CALL.  Values
@@ -5250,18 +5324,20 @@ evaluate work which the condition excludes."
                   (visit (lang:arithmetic-counted-fold-initial expression) hoist-p))
                  (shader-function-call
                   ;; A non-hoisted call is lowered where it occurs; its owned
-                  ;; bindings and any nested calls travel with it.
+                  ;; bindings and any nested calls travel with it.  An outlined
+                  ;; helper call evaluates only its arguments at the call site.
                   (when hoist-p
                     (dolist (argument
                              (shader-function-call-arguments expression))
                       (visit argument hoist-p))
-                    (dolist (binding (shader-function-call-bindings expression))
-                      (if (and (typep binding 'shader-function-parameter-binding)
-                               (not (shader-parameter-binding-needs-local-p
-                                     binding expression seen)))
-                          (visit (shader-binding-expression binding) hoist-p)
-                          (add-binding binding hoist-p)))
-                    (visit (shader-function-call-result expression) hoist-p)))
+                    (unless (shader-function-call-helper expression)
+                      (dolist (binding (shader-function-call-bindings expression))
+                        (if (and (typep binding 'shader-function-parameter-binding)
+                                 (not (shader-parameter-binding-needs-local-p
+                                       binding expression seen)))
+                            (visit (shader-binding-expression binding) hoist-p)
+                            (add-binding binding hoist-p)))
+                      (visit (shader-function-call-result expression) hoist-p))))
                  (t
                   (dolist (child (shader-expression-children expression))
                     (visit child hoist-p)))))
@@ -5284,8 +5360,341 @@ evaluate work which the condition excludes."
       (dolist (binding bindings)
         (add-binding binding t))
       (dolist (statement statements)
-        (visit-statement statement t)))
+        (visit-statement statement t))
+      (dolist (expression expressions)
+        (visit expression t)))
     (nreverse ordered)))
+
+(defun shader-quantity-specification-key (specification)
+  (when specification
+    (list (math:quantity-specification-name specification)
+          (math:quantity-specification-kind specification)
+          (math:quantity-specification-character specification)
+          (math:quantity-specification-non-negative-p specification)
+          (math:quantity-specification-tensor-order specification)
+          (math:unit-expression-factors
+           (math:quantity-specification-unit specification))
+          (math:dimension-factors
+           (math:quantity-specification-dimension specification)))))
+
+(defun shader-quantity-layout-key (layout)
+  (when layout
+    (mapcar (lambda (projection)
+              (list (math:quantity-projection-positions projection)
+                    (shader-quantity-specification-key
+                     (math:quantity-projection-specification projection))))
+            (math:quantity-layout-projections layout))))
+
+(defun shader-helper-argument-key (argument)
+  (list (shader-type-name (shader-expression-type argument))
+        (not (null (shader-expression-quantity-checked-p argument)))
+        (shader-quantity-specification-key
+         (shader-expression-quantity-specification argument))
+        (shader-quantity-layout-key
+         (shader-expression-quantity-layout argument))))
+
+(defun shader-call-helper-eligible-p (expression)
+  "Whether EXPRESSION is a closed value-typed shader-function call that can be
+specialized as a GPU helper function."
+  (and (typep expression 'shader-function-call)
+       (not (typep expression 'shader-let))
+       (typep (shader-function-call-definition expression)
+              'lang:arithmetic-function-source)
+       (shader-expression-materialized-p expression)
+       (let ((return-type (shader-expression-type expression)))
+         (and (not (shader-type-opaque-kind return-type))
+              (not (eq (shader-type-name return-type) :void))))
+       (every (lambda (argument)
+                (and (shader-expression-materialized-p argument)
+                     (not (shader-type-opaque-kind
+                           (shader-expression-type argument)))))
+              (shader-function-call-arguments expression))))
+
+(defun shader-helper-specialization-key (call)
+  (cons (shader-function-call-definition call)
+        (mapcar #'shader-helper-argument-key
+                (shader-function-call-arguments call))))
+
+(defun build-shader-helper-candidate (sample-call)
+  "Parse SAMPLE-CALL's function body once against formal value parameters.
+Returns a SHADER-HELPER-FUNCTION or NIL if the body relies on compile-time
+literal arguments or does not match SAMPLE-CALL's result semantics."
+  (let* ((definition (shader-function-call-definition sample-call))
+         (parameters
+           (loop for parameter in (shader-function-parameters definition)
+                 for argument in (shader-function-call-arguments sample-call)
+                 collect (make-instance
+                          'shader-helper-parameter
+                          :name parameter
+                          :type (shader-expression-type argument)
+                          :quantity-checked-p
+                          (not (null (shader-expression-quantity-checked-p argument)))
+                          :quantity-specification
+                          (shader-expression-quantity-specification argument)
+                          :quantity-layout
+                          (shader-expression-quantity-layout argument)
+                          :source-form parameter)))
+         (environment
+           (loop for parameter in (shader-function-parameters definition)
+                 for declaration in parameters
+                 collect (cons parameter declaration))))
+    (handler-case
+        (let ((*shader-function-call-stack*
+                (list (shader-object-name definition))))
+          (multiple-value-bind (raw-bindings result)
+              (parse-shader-expression-body
+               (mapcar #'expand-shader-source-form
+                       (shader-function-body definition))
+               environment)
+            (when (and (shader-expression-materialized-p result)
+                       (shader-type= (shader-expression-type result)
+                                     (shader-expression-type sample-call))
+                       (equal (shader-quantity-specification-key
+                               (shader-expression-quantity-specification result))
+                              (shader-quantity-specification-key
+                               (shader-expression-quantity-specification sample-call)))
+                       (equal (shader-quantity-layout-key
+                               (shader-expression-quantity-layout result))
+                              (shader-quantity-layout-key
+                               (shader-expression-quantity-layout sample-call))))
+              (make-instance
+               'shader-helper-function
+               :name (shader-object-name definition)
+               :definition definition
+               :parameters parameters
+               :bindings raw-bindings
+               :result result
+               :return-type (shader-expression-type result)
+               :quantity-specification
+               (shader-expression-quantity-specification result)
+               :quantity-layout (shader-expression-quantity-layout result)
+               :source-form (shader-object-source-form definition)))))
+      (shader-language-error () nil))))
+
+(defun walk-shader-expression-for-helpers (expression visitor &key selected-table)
+  "Walk EXPRESSION in source order, calling VISITOR on each expression.
+When SELECTED-TABLE is non-nil, stop recursing into the body of calls whose
+specialization key is present in SELECTED-TABLE (visiting only arguments)."
+  (let ((seen (make-hash-table :test #'eq)))
+    (labels ((visit (node)
+               (unless (gethash node seen)
+                 (setf (gethash node seen) t)
+                 (funcall visitor node)
+                 (typecase node
+                   (shader-let
+                    (dolist (binding (shader-function-call-bindings node))
+                      (visit (shader-binding-expression binding)))
+                    (visit (shader-function-call-result node)))
+                   (shader-function-call
+                    (dolist (argument (shader-function-call-arguments node))
+                      (visit argument))
+                    (unless (and selected-table
+                                 (shader-call-helper-eligible-p node)
+                                 (gethash (shader-helper-specialization-key node)
+                                          selected-table))
+                      (dolist (binding (shader-function-call-bindings node))
+                        (unless (typep binding 'shader-function-parameter-binding)
+                          (visit (shader-binding-expression binding))))
+                      (visit (shader-function-call-result node))))
+                   (t
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))))))
+      (visit expression))))
+
+(defun shader-helper-body-operation-count (helper selected-table)
+  "Count meaningful GPU operations in HELPER's canonical body, treating calls
+to other selected helpers as one operation each."
+  (let ((count 0)
+        (seen (make-hash-table :test #'eq)))
+    (labels ((visit (node)
+               (unless (gethash node seen)
+                 (setf (gethash node seen) t)
+                 (typecase node
+                   (shader-call
+                    (incf count)
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))
+                   (shader-conditional
+                    (incf count 3)
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))
+                   (shader-counted-fold
+                    (incf count 4)
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))
+                   (shader-map-application
+                    (incf count 3)
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))
+                   (shader-struct-construction
+                    (incf count)
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))
+                   (shader-let
+                    (dolist (binding (shader-function-call-bindings node))
+                      (visit (shader-binding-expression binding)))
+                    (visit (shader-function-call-result node)))
+                   (shader-function-call
+                    (incf count)
+                    (dolist (argument (shader-function-call-arguments node))
+                      (visit argument))
+                    (unless (and (shader-call-helper-eligible-p node)
+                                 (gethash (shader-helper-specialization-key node)
+                                          selected-table))
+                      (dolist (binding (shader-function-call-bindings node))
+                        (unless (typep binding 'shader-function-parameter-binding)
+                          (visit (shader-binding-expression binding))))
+                      (visit (shader-function-call-result node))))
+                   (t
+                    (dolist (child (shader-expression-children node))
+                      (visit child)))))))
+      (dolist (binding (shader-helper-function-bindings helper))
+        (visit (shader-binding-expression binding)))
+      (visit (shader-helper-function-result helper)))
+    count))
+
+(defun shader-helper-worth-outlining-p (call-count body-ops)
+  (and (>= call-count 2)
+       (or (>= body-ops 6)
+           (and (>= call-count 4) (>= body-ops 3)))))
+
+(defun outline-shader-helpers (bindings statements)
+  "Select reusable pure SHADER-FUNCTION-CALL specializations to emit once as
+GPU helper functions, link their call sites, finalize each helper's bindings,
+and return the helpers in callee-before-caller topological order."
+  (let ((candidates (make-hash-table :test #'equal))
+        (order nil)
+        (stage-roots
+          (append (mapcar #'shader-binding-expression bindings)
+                  (mapcan #'shader-statement-expressions statements))))
+    ;; 1. Discover every eligible specialization and build its canonical body.
+    (labels ((discover (root)
+               (walk-shader-expression-for-helpers
+                root
+                (lambda (node)
+                  (when (shader-call-helper-eligible-p node)
+                    (let ((key (shader-helper-specialization-key node)))
+                      (unless (nth-value 1 (gethash key candidates))
+                        (let ((helper (build-shader-helper-candidate node)))
+                          (setf (gethash key candidates) helper)
+                          (when helper
+                            (push key order)
+                            (dolist (b (shader-helper-function-bindings helper))
+                              (discover (shader-binding-expression b)))
+                            (discover (shader-helper-function-result helper)))))))))))
+      (dolist (root stage-roots)
+        (discover root)))
+    (setf order (nreverse order))
+    (unless order
+      (return-from outline-shader-helpers nil))
+    ;; 2. Fixed-point selection: keep only helpers meeting the size/call threshold.
+    (let ((selected (make-hash-table :test #'equal)))
+      (dolist (key order)
+        (setf (gethash key selected) (gethash key candidates)))
+      (loop
+        (let ((counts (make-hash-table :test #'equal))
+              (removed nil))
+          (flet ((count-root (root)
+                   (walk-shader-expression-for-helpers
+                    root
+                    (lambda (node)
+                      (when (shader-call-helper-eligible-p node)
+                        (let ((key (shader-helper-specialization-key node)))
+                          (when (gethash key selected)
+                            (incf (gethash key counts 0))))))
+                    :selected-table selected)))
+            (dolist (root stage-roots)
+              (count-root root))
+            (dolist (key order)
+              (let ((helper (gethash key selected)))
+                (when helper
+                  (dolist (b (shader-helper-function-bindings helper))
+                    (count-root (shader-binding-expression b)))
+                  (count-root (shader-helper-function-result helper))))))
+          (dolist (key order)
+            (let ((helper (gethash key selected)))
+              (when helper
+                (let ((calls (gethash key counts 0))
+                      (ops (shader-helper-body-operation-count helper selected)))
+                  (unless (shader-helper-worth-outlining-p calls ops)
+                    (remhash key selected)
+                    (setf removed t))))))
+          (unless removed
+            (return))))
+      (let ((surviving-keys
+              (remove-if-not (lambda (key) (gethash key selected)) order)))
+        (unless surviving-keys
+          (return-from outline-shader-helpers nil))
+        ;; 3. Assign collision-free deterministic helper names.
+        (let ((name-counts (make-hash-table :test #'equal))
+              (name-ordinals (make-hash-table :test #'equal)))
+          (dolist (key surviving-keys)
+            (let* ((helper (gethash key selected))
+                   (base (symbol-name
+                          (shader-object-name
+                           (shader-helper-function-definition helper)))))
+              (incf (gethash base name-counts 0))))
+          (dolist (key surviving-keys)
+            (let* ((helper (gethash key selected))
+                   (base (symbol-name
+                          (shader-object-name
+                           (shader-helper-function-definition helper))))
+                   (total (gethash base name-counts))
+                   (name (if (= total 1)
+                             (make-symbol (format nil "SHADER-FN-~A" base))
+                             (make-symbol
+                              (format nil "SHADER-FN-~A-~D"
+                                      base
+                                      (incf (gethash base name-ordinals 0)))))))
+              (setf (shader-helper-function-name helper) name))))
+        ;; 4. Link live call sites in the stage and inside selected helpers.
+        (flet ((link-root (root)
+                 (walk-shader-expression-for-helpers
+                  root
+                  (lambda (node)
+                    (when (shader-call-helper-eligible-p node)
+                      (let ((helper (gethash (shader-helper-specialization-key node)
+                                             selected)))
+                        (when helper
+                          (setf (shader-function-call-helper node) helper)))))
+                  :selected-table selected)))
+          (dolist (root stage-roots)
+            (link-root root))
+          (dolist (key surviving-keys)
+            (let ((helper (gethash key selected)))
+              (dolist (b (shader-helper-function-bindings helper))
+                (link-root (shader-binding-expression b)))
+              (link-root (shader-helper-function-result helper)))))
+        ;; 5. Finalize each helper's hoisted bindings.
+        (dolist (key surviving-keys)
+          (let ((helper (gethash key selected)))
+            (setf (shader-helper-function-bindings helper)
+                  (collect-shader-bindings
+                   (shader-helper-function-bindings helper)
+                   nil
+                   (list (shader-helper-function-result helper))))))
+        ;; 6. Topological sort: callees before callers (deterministic order).
+        (let ((visited (make-hash-table :test #'eq))
+              (sorted nil))
+          (labels ((visit-helper (helper)
+                     (unless (gethash helper visited)
+                       (setf (gethash helper visited) t)
+                       (flet ((visit-deps (root)
+                                (walk-shader-expression-for-helpers
+                                 root
+                                 (lambda (node)
+                                   (when (typep node 'shader-function-call)
+                                     (let ((callee (shader-function-call-helper node)))
+                                       (when (and callee (not (eq callee helper)))
+                                         (visit-helper callee)))))
+                                 :selected-table selected)))
+                         (dolist (b (shader-helper-function-bindings helper))
+                           (visit-deps (shader-binding-expression b)))
+                         (visit-deps (shader-helper-function-result helper)))
+                       (push helper sorted))))
+            (dolist (key surviving-keys)
+              (visit-helper (gethash key selected))))
+          (nreverse sorted))))))
 
 (defun parse-workgroup-size (form options)
   (unless (and (listp form) (= (length form) 3)
@@ -5505,17 +5914,19 @@ evaluate work which the condition excludes."
            stage statements (list* 'define-shader name options body)
            mesh-output)
           (validate-stage-effects stage bindings statements)
-          (make-instance
-           'shader-specification
-           :name name :stage stage
-           :inputs inputs :outputs outputs :resources resources
-           :workgroup-size workgroup-size
-           :shared-arrays shared-arrays
-           :math-mode math-mode
-           :task-payload payload :mesh-output mesh-output
-           :bindings (collect-shader-bindings bindings statements)
-           :statements statements
-           :source-form (list* 'define-shader name options body)))))))
+          (let ((helper-functions (outline-shader-helpers bindings statements)))
+            (make-instance
+             'shader-specification
+             :name name :stage stage
+             :inputs inputs :outputs outputs :resources resources
+             :workgroup-size workgroup-size
+             :shared-arrays shared-arrays
+             :math-mode math-mode
+             :task-payload payload :mesh-output mesh-output
+             :helper-functions helper-functions
+             :bindings (collect-shader-bindings bindings statements)
+             :statements statements
+             :source-form (list* 'define-shader name options body))))))))
 
 (defmacro define-shader (name options &body body)
   "Define NAME as a function returning a durable, inspectable shader graph."

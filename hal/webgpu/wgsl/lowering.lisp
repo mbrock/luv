@@ -110,6 +110,13 @@ defaults.  Other source values retain the native folded-literal semantics."))
   ((text :initarg :text :reader wgsl-line-statement-text))
   (:documentation "One rendered statement line, such as a store or a call."))
 
+(defclass wgsl-helper-function ()
+  ((name :initarg :name :reader wgsl-helper-name)
+   (return-type :initarg :return-type :reader wgsl-helper-return-type)
+   (parameters :initarg :parameters :reader wgsl-helper-parameters)
+   (statements :initarg :statements :reader wgsl-helper-statements)
+   (result :initarg :result :reader wgsl-helper-result)))
+
 (defclass wgsl-document ()
   ((target :initarg :target :reader wgsl-document-target)
    (specification :initarg :specification :reader wgsl-document-specification)
@@ -158,7 +165,7 @@ elements are atomic<u32>, so every access to them is atomic.")
    (fold-counter :initform 0 :accessor wgsl-context-fold-counter)
    (declared-names
     :initform (make-hash-table :test #'equal)
-    :reader wgsl-context-declared-names
+    :accessor wgsl-context-declared-names
     :documentation "Every name the module or its entry function declares,
 so a later local neither redeclares one nor hides a resource.")
    (temporary-counter :initform 0 :accessor wgsl-context-temporary-counter)
@@ -602,6 +609,16 @@ binding of one stands for the resource it names."
 
 (defmethod lower-wgsl-expression
     ((context wgsl-lowering-context) (expression shader:shader-function-call))
+  (let ((helper (shader:shader-function-call-helper expression)))
+    (when helper
+      (let* ((arguments
+               (mapcar (lambda (argument) (wgsl-text context argument))
+                       (shader:shader-function-call-arguments expression)))
+             (text (format nil "~A(~{~A~^, ~})"
+                           (wgsl-identifier (shader:shader-object-name helper))
+                           arguments)))
+        (return-from lower-wgsl-expression
+          (note-wgsl-occurrence context expression text)))))
   (multiple-value-bind (cached-result cached-p)
       (gethash expression (wgsl-context-function-call-results context))
     (if cached-p
@@ -1645,7 +1662,20 @@ Reading a storage texture, alone or beside writing it, is one."
                (wgsl-context-specification context)))
     '("readonly_and_readwrite_storage_textures")))
 
-(defun render-wgsl-document (context entry-point-name statements)
+(defun write-wgsl-helper-function (helper stream)
+  (format stream "fn ~A(~{~A~^, ~}) -> ~A {~%"
+          (wgsl-helper-name helper)
+          (mapcar (lambda (parameter)
+                    (format nil "~A: ~A" (car parameter) (cdr parameter)))
+                  (wgsl-helper-parameters helper))
+          (wgsl-helper-return-type helper))
+  (let ((*wgsl-statement-indentation* 1))
+    (dolist (statement (wgsl-helper-statements helper))
+      (write-wgsl-statement-form statement stream)))
+  (format stream "  return ~A;~%}~%~%"
+          (wgsl-helper-result helper)))
+
+(defun render-wgsl-document (context entry-point-name statements &optional helpers)
   (let* ((specification (wgsl-context-specification context))
          (stage (shader:shader-specification-stage specification))
          (base-name (shader:shader-object-name specification))
@@ -1680,6 +1710,8 @@ Reading a storage texture, alone or beside writing it, is one."
         (write-wgsl-interface-structure stream context input-name inputs))
       (when output-name
         (write-wgsl-interface-structure stream context output-name outputs))
+      (dolist (helper helpers)
+        (write-wgsl-helper-function helper stream))
       (format stream "@~(~A~)~@[ @workgroup_size(~{~D~^, ~})~]~%"
               stage
               (and (eq stage :compute)
@@ -1696,6 +1728,55 @@ Reading a storage texture, alone or beside writing it, is one."
       (format stream "}~%"))))
 
 ;;; Specifications.
+
+(defun lower-wgsl-helper-function (context helper module-declared-names)
+  "Lower one outlined SHADER-HELPER-FUNCTION in an isolated function scope."
+  (let ((saved-references (wgsl-context-references context))
+        (saved-call-results (wgsl-context-function-call-results context))
+        (saved-pending (wgsl-context-pending-statements context))
+        (saved-declared-names (wgsl-context-declared-names context))
+        (saved-fold-counter (wgsl-context-fold-counter context))
+        (saved-temp-counter (wgsl-context-temporary-counter context)))
+    (unwind-protect
+         (progn
+           (setf (wgsl-context-references context) (make-hash-table :test #'eq)
+                 (wgsl-context-function-call-results context) (make-hash-table :test #'eq)
+                 (wgsl-context-pending-statements context) nil
+                 (wgsl-context-declared-names context)
+                 (alexandria:copy-hash-table module-declared-names)
+                 (wgsl-context-fold-counter context) 0
+                 (wgsl-context-temporary-counter context) 0)
+           (let* ((parameters
+                    (loop for parameter in (shader:shader-helper-function-parameters helper)
+                          for name = (declare-wgsl-name
+                                      context
+                                      (wgsl-identifier (shader:shader-object-name parameter)))
+                          do (setf (gethash parameter (wgsl-context-references context)) name)
+                          collect (cons name
+                                        (wgsl-type-name
+                                         (shader:shader-declaration-type parameter)
+                                         (shader:shader-object-source-form parameter)))))
+                  (binding-statements
+                    (loop for binding in (shader:shader-helper-function-bindings helper)
+                          nconc (lower-wgsl-local-binding context binding)))
+                  (result-text
+                    (wgsl-text context (shader:shader-helper-function-result helper)))
+                  (result-pending (drain-wgsl-pending-statements context)))
+             (make-instance
+              'wgsl-helper-function
+              :name (wgsl-identifier (shader:shader-object-name helper))
+              :return-type (wgsl-type-name
+                            (shader:shader-helper-function-return-type helper)
+                            (shader:shader-object-source-form helper))
+              :parameters parameters
+              :statements (nconc binding-statements result-pending)
+              :result result-text)))
+      (setf (wgsl-context-references context) saved-references
+            (wgsl-context-function-call-results context) saved-call-results
+            (wgsl-context-pending-statements context) saved-pending
+            (wgsl-context-declared-names context) saved-declared-names
+            (wgsl-context-fold-counter context) saved-fold-counter
+            (wgsl-context-temporary-counter context) saved-temp-counter))))
 
 (defun lower-wgsl-specification
     (target specification
@@ -1724,15 +1805,27 @@ Reading a storage texture, alone or beside writing it, is one."
     (register-wgsl-references context specification)
     (declare-wgsl-module-name
      context entry-point-name (shader:shader-object-source-form specification))
-    (let ((statements
-            (nconc
-             (loop for binding
-                     in (shader:shader-specification-bindings specification)
-                   nconc (lower-wgsl-local-binding context binding))
-             (mapcan (lambda (statement)
-                       (lower-wgsl-statement context statement))
-                     (shader:shader-specification-statements
-                      specification)))))
+    (dolist (helper (shader:shader-specification-helper-functions specification))
+      (declare-wgsl-module-name
+       context
+       (wgsl-identifier (shader:shader-object-name helper))
+       (shader:shader-object-source-form helper)))
+    (let* ((module-declared-names
+             (alexandria:copy-hash-table (wgsl-context-declared-names context)))
+           (helpers
+             (mapcar (lambda (helper)
+                       (lower-wgsl-helper-function
+                        context helper module-declared-names))
+                     (shader:shader-specification-helper-functions specification)))
+           (statements
+             (nconc
+              (loop for binding
+                      in (shader:shader-specification-bindings specification)
+                    nconc (lower-wgsl-local-binding context binding))
+              (mapcan (lambda (statement)
+                        (lower-wgsl-statement context statement))
+                      (shader:shader-specification-statements
+                       specification)))))
       (maphash (lambda (expression occurrences)
                  (setf (gethash expression
                                 (wgsl-context-expression-occurrences context))
@@ -1742,7 +1835,7 @@ Reading a storage texture, alone or beside writing it, is one."
        'wgsl-document
        :target target :specification specification
        :entry-point-name entry-point-name
-       :source (render-wgsl-document context entry-point-name statements)
+       :source (render-wgsl-document context entry-point-name statements helpers)
        :overrides (encountered-wgsl-overrides context)
        :expression-occurrences (wgsl-context-expression-occurrences context)
        :occurrence-expression (wgsl-context-occurrence-expression context)))))

@@ -154,11 +154,19 @@
            #:define-shader-function
            #:shader-function-call
            #:shader-function-call-definition
+           #:shader-function-call-helper
            #:shader-let
            #:shader-function-call-arguments
            #:shader-function-call-bindings
            #:shader-function-call-result
            #:shader-parameter-binding-needs-local-p
+           #:shader-helper-parameter
+           #:shader-helper-function
+           #:shader-helper-function-definition
+           #:shader-helper-function-parameters
+           #:shader-helper-function-bindings
+           #:shader-helper-function-result
+           #:shader-helper-function-return-type
            #:shader-conditional
            #:shader-counted-fold
            #:shader-map-application
@@ -314,6 +322,7 @@
            #:shader-specification-task-payload
            #:shader-specification-mesh-output
            #:shader-specification-bindings
+           #:shader-specification-helper-functions
            #:shader-specification-statements
            #:shader-specification-expressions
            #:shader-conditional-statement

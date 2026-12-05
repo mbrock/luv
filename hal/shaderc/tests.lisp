@@ -1294,3 +1294,130 @@ bind COMPILED to it, and run BODY."
         (sleep 1)
         (shaderc:write-compiled-program compiled directory)
         (is = before (file-write-date header))))))
+
+(shader:define-shader-struct helper-pair
+  (a :float)
+  (b :float))
+
+(define-test outlined-gpu-helper-functions-lower-across-all-backends
+  ;; Repeated pure shader functions are emitted once as GPU helper functions
+  ;; in callee-before-caller order across MSL, HLSL, WGSL, and SPIR-V,
+  ;; supporting polymorphism, parameter shadowing, structs, branches, and folds.
+  (shader:define-shader-function wave-hash-probe (p)
+    (let* ((p3 (shader:fract (* (shader:vec3 (shader:swizzle p :x)
+                                             (shader:swizzle p :y)
+                                             (shader:swizzle p :x))
+                                0.1031)))
+           (d (shader:dot p3 (+ (shader:swizzle p3 :yzx)
+                                (shader:vec3 33.33 33.33 33.33))))
+           (p3 (+ p3 (shader:vec3 d d d))))
+      (shader:fract (* (+ (shader:swizzle p3 :x) (shader:swizzle p3 :y))
+                       (shader:swizzle p3 :z)))))
+  (shader:define-shader-function wave-octave-probe (p)
+    (let* ((cell (shader:floor p))
+           (f (shader:fract p))
+           (a (wave-hash-probe cell))
+           (b (wave-hash-probe (+ cell (shader:vec2 1.0 0.0))))
+           (c (wave-hash-probe (+ cell (shader:vec2 0.0 1.0))))
+           (d (wave-hash-probe (+ cell (shader:vec2 1.0 1.0)))))
+      (shader:mix (shader:mix a b (shader:swizzle f :x))
+                  (shader:mix c d (shader:swizzle f :x))
+                  (shader:swizzle f :y))))
+  ;; Polymorphic helper called with both :float and :vec3, plus parameter rebind.
+  (shader:define-shader-function poly-curve-probe (v)
+    (let* ((v (abs v))
+           (sq (* v v))
+           (v (+ (* sq 0.75) (* v 0.25))))
+      (+ (* v 0.5) (* sq 0.5))))
+  ;; Struct-in / struct-out helper with a conditional and counted-fold.
+  (shader:define-shader-function step-pair-probe (pair)
+    (let* ((start (helper-pair-a pair))
+           (limit (helper-pair-b pair))
+           (sum (shader:counted-fold (i 3.0 acc start)
+                  (if (< acc limit) (+ acc (* 0.25 (+ i 1.0))) acc))))
+      (make-helper-pair :a sum :b (+ limit 0.5))))
+  (let* ((fragment
+           (stage-probe
+            'outlined-helper-fragment :fragment
+            :inputs '((uv :vec2 :location 0))
+            :outputs '((color :vec4 :location 0))
+            :body
+            '(let* (;; Deliberately shadow helper name as a local variable (Lisp-2).
+                    (wave-octave-probe (+ (wave-octave-probe uv)
+                                          (wave-octave-probe (* uv 2.0))
+                                          (wave-octave-probe (* uv 4.0))))
+                    (f1 (poly-curve-probe wave-octave-probe))
+                    (f2 (poly-curve-probe (* wave-octave-probe 0.5)))
+                    (v1 (poly-curve-probe (shader:vec3 f1 f2 0.5)))
+                    (v2 (poly-curve-probe (shader:vec3 f2 f1 0.25)))
+                    (p1 (step-pair-probe (make-helper-pair :a f1 :b 1.5)))
+                    (p2 (step-pair-probe p1)))
+               (shader:set-output
+                color
+                (shader:vec4 (+ v1 v2) (helper-pair-a p2))))))
+         (vertex
+           (stage-probe
+            'outlined-helper-vertex :vertex
+            :inputs '((index :uint :built-in :vertex-index))
+            :outputs '((position :vec4 :built-in :position)
+                       (uv :vec2 :location 0))
+            :body '(let* ((p (float index)))
+                     (shader:set-output position (shader:vec4 p 0.0 0.0 1.0))
+                     (shader:set-output uv (shader:vec2 p p)))))
+         (msl (luv.msl:msl-document-source (luv.msl:compile-msl fragment)))
+         (hlsl (hlsl:hlsl-document-source (hlsl:compile-hlsl fragment)))
+         (wgsl (wgsl:wgsl-document-source (wgsl:compile-wgsl fragment)))
+         (spv-module (spv:shader-lowering-module
+                      (shader:lower-shader-specification :spir-v fragment))))
+    (declare (ignore vertex))
+    ;; Callee (wave_hash_probe) must be emitted before caller (wave_octave_probe),
+    ;; and both specializations of poly_curve_probe plus step_pair_probe must exist.
+    (dolist (source (list msl hlsl wgsl))
+      (let ((hash-pos (search "shader_fn_wave_hash_probe(" source))
+            (oct-pos (search "shader_fn_wave_octave_probe(" source)))
+        (true (and hash-pos oct-pos (< hash-pos oct-pos))))
+      (true (search "shader_fn_poly_curve_probe_1(" source))
+      (true (search "shader_fn_poly_curve_probe_2(" source))
+      (true (search "shader_fn_step_pair_probe(" source)))
+    ;; SPIR-V module contains multiple OpFunction definitions (helpers + main)
+    ;; and OpFunctionCall instructions.
+    (true (> (length (spv:spir-v-module-function-definitions spv-module)) 4))
+    (true (some (lambda (instruction)
+                  (string= "FUNCTION-CALL"
+                           (symbol-name (spv:instruction-name instruction))))
+                (spv:lower-spir-v spv-module)))
+    ;; Full backend validation (xcrun metal, wgsl-validate, spirv-val).
+    (let ((compiled (shaderc:compile-shader-program
+                     (probe-program :vertex 'outlined-helper-vertex
+                                    :fragment 'outlined-helper-fragment))))
+      (with-scratch-directory (directory)
+        (shaderc:write-compiled-program compiled directory)
+        (is equal nil (native-diagnostics directory "probe_program" "fragment"))
+        (is eq nil (wgsl-program-diagnostics directory))
+        (let ((spv-path (merge-pathnames "probe_program.fragment.spv" directory)))
+          (when (tool-available-p "spirv-val" "--version")
+            (is eq nil (run-tool
+                        (list "spirv-val" "--target-env" "vulkan1.0"
+                              (uiop:native-namestring spv-path))))))))))
+
+(define-test non-outlineable-shader-functions-stay-inlined
+  ;; Functions taking opaque resources (textures/samplers) cannot be outlined
+  ;; as value helpers and must remain cleanly inlined.
+  (shader:define-shader-function opaque-sample-probe (tex smp uv)
+    (let* ((a (shader:sample tex smp uv))
+           (b (shader:sample tex smp (+ uv (shader:vec2 0.01 0.0))))
+           (c (shader:sample tex smp (+ uv (shader:vec2 0.0 0.01)))))
+      (* (+ a (+ b c)) 0.3333)))
+  (let* ((fragment
+           (stage-probe
+            'non-outlineable-fragment :fragment
+            :inputs '((uv :vec2 :location 0))
+            :outputs '((color :vec4 :location 0))
+            :resources '((tex :texture-2d :set 0 :binding 0)
+                         (smp :sampler :set 0 :binding 1))
+            :body '(let* ((r1 (opaque-sample-probe tex smp uv))
+                          (r2 (opaque-sample-probe tex smp (* uv 2.0))))
+                     (shader:set-output color (* (+ r1 r2) 0.5)))))
+         (msl (luv.msl:msl-document-source (luv.msl:compile-msl fragment))))
+    (is eq nil (shader:shader-specification-helper-functions fragment))
+    (false (search "shader_fn_opaque_sample_probe" msl))))

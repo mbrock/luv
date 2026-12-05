@@ -184,6 +184,14 @@ follow the sixteen sampled texture bindings in one texture index space.")
           :reader msl-counted-fold-statement-until)
    (origin :initarg :origin :reader msl-counted-fold-statement-origin)))
 
+(defclass msl-helper-function-declaration ()
+  ((return-type :initarg :return-type :reader msl-helper-return-type)
+   (name :initarg :name :reader msl-helper-name)
+   (parameters :initarg :parameters :reader msl-helper-parameters)
+   (statements :initarg :statements :reader msl-helper-statements)
+   (result :initarg :result :reader msl-helper-result)
+   (origin :initarg :origin :reader msl-helper-origin)))
+
 (defclass msl-entry-point ()
   ((stage :initarg :stage :reader msl-entry-point-stage)
    (return-type :initarg :return-type :reader msl-entry-point-return-type)
@@ -209,7 +217,7 @@ follow the sixteen sampled texture bindings in one texture index space.")
    (specification :initarg :specification :reader msl-context-specification)
    (references
     :initform (make-hash-table :test #'eq)
-    :reader msl-context-references)
+    :accessor msl-context-references)
    (expression-occurrences
     :initform (make-hash-table :test #'eq)
     :reader msl-context-expression-occurrences)
@@ -218,7 +226,7 @@ follow the sixteen sampled texture bindings in one texture index space.")
     :reader msl-context-occurrence-expression)
    (function-call-results
     :initform (make-hash-table :test #'eq)
-    :reader msl-context-function-call-results)
+    :accessor msl-context-function-call-results)
    (pending-statements
     :initform nil :accessor msl-context-pending-statements)
    (fold-counter :initform 0 :accessor msl-context-fold-counter)
@@ -231,7 +239,7 @@ follow the sixteen sampled texture bindings in one texture index space.")
 so every access to them is atomic.")
    (local-names
     :initform (make-hash-table :test #'equal)
-    :reader msl-context-local-names)
+    :accessor msl-context-local-names)
    (temporary-counter :initform 0 :accessor msl-context-temporary-counter)))
 
 (defun drain-msl-pending-statements (context)
@@ -487,6 +495,18 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
 
 (defmethod lower-msl-expression
     ((context msl-lowering-context) (expression shader:shader-function-call))
+  (let ((helper (shader:shader-function-call-helper expression)))
+    (when helper
+      (let* ((arguments
+               (mapcar (lambda (argument)
+                         (msl-occurrence-text
+                          (lower-msl-expression context argument)))
+                       (shader:shader-function-call-arguments expression)))
+             (text (format nil "~A(~{~A~^, ~})"
+                           (msl-identifier (shader:shader-object-name helper))
+                           arguments)))
+        (return-from lower-msl-expression
+          (note-msl-occurrence context expression text)))))
   (multiple-value-bind (cached-result cached-p)
       (gethash expression (msl-context-function-call-results context))
     (if cached-p
@@ -1674,6 +1694,22 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
       (format stream "  return result;~%"))
     (format stream "}~%")))
 
+(defmethod write-msl-declaration
+    ((declaration msl-helper-function-declaration) stream)
+  (format stream "static ~A ~A(~{~A~^, ~}) {~%"
+          (msl-helper-return-type declaration)
+          (msl-helper-name declaration)
+          (mapcar (lambda (parameter)
+                    (format nil "~A ~A"
+                            (msl-parameter-type parameter)
+                            (msl-parameter-name parameter)))
+                  (msl-helper-parameters declaration)))
+  (let ((*msl-statement-indentation* 1))
+    (dolist (statement (msl-helper-statements declaration))
+      (write-msl-statement statement stream)))
+  (format stream "  return ~A;~%}~%"
+          (msl-occurrence-text (msl-helper-result declaration))))
+
 (defun render-msl-document (document)
   (with-output-to-string (stream)
     (format stream "#include <metal_stdlib>~%~%using namespace metal;~%")
@@ -1883,9 +1919,9 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
               (msl-context-specification context))
        :workgroups workgroups :origin statement)))))
 
-(defun lower-msl-bindings (context specification)
+(defun lower-msl-binding-list (context bindings)
   (let ((statements nil))
-    (dolist (binding (shader:shader-specification-bindings specification))
+    (dolist (binding bindings)
       (let* ((expression (shader:shader-binding-expression binding))
              ;; A LET* may rebind a name, which one scope cannot redeclare.
              (name (msl-local-name
@@ -1908,6 +1944,65 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
                  :name name :value value :origin binding))))))
     statements))
 
+(defun lower-msl-bindings (context specification)
+  (lower-msl-binding-list context (shader:shader-specification-bindings specification)))
+
+(defun lower-msl-helper-function (context helper)
+  "Lower one outlined SHADER-HELPER-FUNCTION in an isolated function scope."
+  (let ((saved-references (msl-context-references context))
+        (saved-call-results (msl-context-function-call-results context))
+        (saved-pending (msl-context-pending-statements context))
+        (saved-local-names (msl-context-local-names context))
+        (saved-fold-counter (msl-context-fold-counter context))
+        (saved-temp-counter (msl-context-temporary-counter context)))
+    (unwind-protect
+         (progn
+           (setf (msl-context-references context) (make-hash-table :test #'eq)
+                 (msl-context-function-call-results context) (make-hash-table :test #'eq)
+                 (msl-context-pending-statements context) nil
+                 (msl-context-local-names context) (make-hash-table :test #'equal)
+                 (msl-context-fold-counter context) 0
+                 (msl-context-temporary-counter context) 0)
+           (let* ((parameters
+                    (loop for parameter in (shader:shader-helper-function-parameters helper)
+                          for name = (msl-local-name
+                                      context
+                                      (msl-identifier (shader:shader-object-name parameter))
+                                      t)
+                          do (setf (gethash parameter (msl-context-references context)) name)
+                          collect (make-instance
+                                   'msl-parameter
+                                   :type (msl-type-name
+                                          (shader:shader-declaration-type parameter)
+                                          (shader:shader-object-source-form parameter))
+                                   :name name :attribute nil :origin parameter)))
+                  (binding-statements
+                    (lower-msl-binding-list
+                     context (shader:shader-helper-function-bindings helper)))
+                  (result
+                    (lower-msl-expression
+                     context (shader:shader-helper-function-result helper)))
+                  (result-pending (drain-msl-pending-statements context)))
+             (make-instance
+              'msl-helper-function-declaration
+              :return-type (msl-type-name
+                            (shader:shader-helper-function-return-type helper)
+                            (shader:shader-object-source-form helper))
+              :name (msl-identifier (shader:shader-object-name helper))
+              :parameters parameters
+              :statements (nconc binding-statements result-pending)
+              :result result :origin helper)))
+      (setf (msl-context-references context) saved-references
+            (msl-context-function-call-results context) saved-call-results
+            (msl-context-pending-statements context) saved-pending
+            (msl-context-local-names context) saved-local-names
+            (msl-context-fold-counter context) saved-fold-counter
+            (msl-context-temporary-counter context) saved-temp-counter))))
+
+(defun lower-msl-helper-functions (context specification)
+  (mapcar (lambda (helper) (lower-msl-helper-function context helper))
+          (shader:shader-specification-helper-functions specification)))
+
 (defun lower-msl-statements (context specification)
   (mapcan (lambda (statement) (lower-msl-statement context statement))
           (shader:shader-specification-statements specification)))
@@ -1919,9 +2014,12 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
 
 (defun finish-msl-document
     (target specification context declarations entry-point)
-  (setf declarations
-        (check-msl-structure-names
-         (append (msl-struct-structures specification) declarations)))
+  (let ((helpers (lower-msl-helper-functions context specification)))
+    (setf declarations
+          (append
+           (check-msl-structure-names
+            (append (msl-struct-structures specification) declarations))
+           helpers)))
   (maphash (lambda (expression occurrences)
              (setf (gethash expression
                             (msl-context-expression-occurrences context))

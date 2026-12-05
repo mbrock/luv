@@ -118,7 +118,10 @@
          (source (msl:msl-document-source document)))
     (true (typep document 'msl:msl-document))
     (true (eq specification (msl:msl-document-specification document)))
-    (true (= (length (msl:msl-document-declarations document)) 3))
+    (true (= (count-if (lambda (declaration)
+                         (typep declaration 'msl:msl-structure-declaration))
+                       (msl:msl-document-declarations document))
+             3))
     (true (typep (msl:msl-document-entry-point document)
                  'msl:msl-entry-point))
     (true (search "fragment BlockWorldFragmentSpecificationOutput" source))
@@ -493,7 +496,7 @@
              (slug:slug-banded-fragment-specification))))
          (first-loop (search "for (uint fold_index_1" source))
          (first-local
-           (search "_local_1_axis_a" source))
+           (search "_local_4_contribution" source))
          (first-break
            (search "if ((fold_state_1.z * 1.0f) > 0.5f) break;" source))
          (first-update
@@ -728,7 +731,8 @@ where the compiler is unavailable."
     (true (search "device ProbeParticle* particles [[buffer(0)]]" source))
     (true (search "ProbeParticle particle = particles[index];" source))
     (true (search "= particle.segment;" source))
-    (true (search "probe_advance_1_local_1_segment.end" source))
+    (true (search "static ProbeParticle shader_fn_probe_advance(" source))
+    (true (search "segment.end" source))
     (true (search "ProbeHit{normalize(" source))
     (true (search "ProbeParticle fold_state_1 = " source))
     (true (search "if (hit.inside)" source))
