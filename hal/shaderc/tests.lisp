@@ -1421,3 +1421,77 @@ bind COMPILED to it, and run BODY."
          (msl (luv.msl:msl-document-source (luv.msl:compile-msl fragment))))
     (is eq nil (shader:shader-specification-helper-functions fragment))
     (false (search "shader_fn_opaque_sample_probe" msl))))
+
+(define-test spliced-shader-specification-preserves-and-disambiguates-helpers
+  ;; Manually splicing two parsed specifications (even omitting :helper-functions
+  ;; and when both stages independently outlined the same shader function) must
+  ;; retain every referenced helper and disambiguate colliding names cleanly.
+  (shader:define-shader-function splice-curve-probe (x)
+    (let* ((a (abs x))
+           (b (* a a))
+           (c (+ (* b 0.65) (* a 0.35))))
+      (+ (* c 0.5) (* b 0.5) 0.1)))
+  (let* ((part-a
+           (stage-probe
+            'splice-part-a :fragment
+            :inputs '((uv :vec2 :location 0))
+            :outputs '((color :vec4 :location 0))
+            :body '(let* ((v (+ (splice-curve-probe (shader:swizzle uv :x))
+                                (splice-curve-probe (shader:swizzle uv :y)))))
+                     (shader:set-output color (shader:vec4 v v v 1.0)))))
+         (part-b
+           (stage-probe
+            'splice-part-b :fragment
+            :inputs '((extra-uv :vec2 :location 1))
+            :outputs '((motion :vec2 :location 1))
+            :body '(let* ((mx (splice-curve-probe (shader:swizzle extra-uv :x)))
+                          (my (splice-curve-probe (shader:swizzle extra-uv :y))))
+                     (shader:set-output motion (shader:vec2 mx my)))))
+         (spliced
+           (make-instance
+            'shader:shader-specification
+            :name 'spliced-helper-fragment :stage :fragment
+            :inputs (append (shader:shader-specification-inputs part-a)
+                            (shader:shader-specification-inputs part-b))
+            :outputs (append (shader:shader-specification-outputs part-a)
+                             (shader:shader-specification-outputs part-b))
+            :bindings (append (shader:shader-specification-bindings part-a)
+                              (shader:shader-specification-bindings part-b))
+            :statements (append (shader:shader-specification-statements part-a)
+                                (shader:shader-specification-statements part-b))))
+         (vertex
+           (stage-probe
+            'spliced-helper-vertex :vertex
+            :inputs '((index :uint :built-in :vertex-index))
+            :outputs '((position :vec4 :built-in :position)
+                       (uv :vec2 :location 0)
+                       (extra-uv :vec2 :location 1))
+            :body '(let* ((p (float index)))
+                     (shader:set-output position (shader:vec4 p 0.0 0.0 1.0))
+                     (shader:set-output uv (shader:vec2 p p))
+                     (shader:set-output extra-uv (shader:vec2 p p)))))
+         (msl (luv.msl:msl-document-source (luv.msl:compile-msl spliced)))
+         (hlsl (hlsl:hlsl-document-source (hlsl:compile-hlsl spliced)))
+         (wgsl (wgsl:wgsl-document-source (wgsl:compile-wgsl spliced)))
+         (spv-module (spv:shader-lowering-module
+                      (shader:lower-shader-specification :spir-v spliced))))
+    (declare (ignore vertex))
+    (setf (fdefinition 'spliced-helper-fragment) (lambda () spliced))
+    (is = 2 (length (shader:shader-specification-helper-functions spliced)))
+    (dolist (source (list msl hlsl wgsl))
+      (true (search "shader_fn_splice_curve_probe(" source))
+      (true (search "shader_fn_splice_curve_probe_2(" source)))
+    (is = 3 (length (spv:spir-v-module-function-definitions spv-module)))
+    (let ((compiled
+            (shaderc:compile-shader-program
+             (probe-program :vertex 'spliced-helper-vertex
+                            :fragment 'spliced-helper-fragment))))
+      (with-scratch-directory (directory)
+        (shaderc:write-compiled-program compiled directory)
+        (is equal nil (native-diagnostics directory "probe_program" "fragment"))
+        (is eq nil (wgsl-program-diagnostics directory))
+        (let ((spv-path (merge-pathnames "probe_program.fragment.spv" directory)))
+          (when (tool-available-p "spirv-val" "--version")
+            (is eq nil (run-tool
+                        (list "spirv-val" "--target-env" "vulkan1.0"
+                              (uiop:native-namestring spv-path))))))))))

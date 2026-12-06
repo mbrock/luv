@@ -223,8 +223,36 @@ initializer lists only in declarations, not in expressions."))
     :accessor hlsl-context-local-names
     :documentation
     "Local names declared so far, so a nested LET* never redeclares one.")
+   (helper-names
+    :initform (make-hash-table :test #'eq)
+    :reader hlsl-context-helper-names)
    (temporary-counter
     :initform 0 :accessor hlsl-context-temporary-counter)))
+
+(defun register-hlsl-helper-names (context specification entry-point-name)
+  "Assign each SHADER-HELPER-FUNCTION in SPECIFICATION a unique HLSL name."
+  (let ((used (make-hash-table :test #'equal))
+        (names (hlsl-context-helper-names context)))
+    (setf (gethash (or entry-point-name
+                       (hlsl-identifier (shader:shader-object-name specification)))
+                   used)
+          t)
+    (dolist (resource (shader:shader-specification-resources specification))
+      (setf (gethash (hlsl-identifier (shader:shader-object-name resource)) used) t))
+    (dolist (helper (shader:shader-specification-helper-functions specification))
+      (let* ((base (hlsl-identifier (shader:shader-object-name helper)))
+             (name (if (not (gethash base used))
+                       base
+                       (loop for ordinal from 2
+                             for candidate = (format nil "~A_~D" base ordinal)
+                             unless (gethash candidate used)
+                               return candidate))))
+        (setf (gethash name used) t
+              (gethash helper names) name)))))
+
+(defun hlsl-helper-name-for (context helper)
+  (or (gethash helper (hlsl-context-helper-names context))
+      (hlsl-identifier (shader:shader-object-name helper))))
 
 (defun hlsl-context-stage (context)
   (shader:shader-specification-stage (hlsl-context-specification context)))
@@ -526,7 +554,7 @@ inside the same function scope must be."
                          (hlsl-text (lower-hlsl-expression context argument)))
                        (shader:shader-function-call-arguments expression)))
              (text (format nil "~A(~{~A~^, ~})"
-                           (hlsl-identifier (shader:shader-object-name helper))
+                           (hlsl-helper-name-for context helper)
                            arguments)))
         (return-from lower-hlsl-expression
           (note-hlsl-occurrence context expression text)))))
@@ -1720,7 +1748,7 @@ the contract numbers them together although HLSL registers would not clash."
               :return-type (hlsl-type-name
                             (shader:shader-helper-function-return-type helper)
                             (shader:shader-object-source-form helper))
-              :name (hlsl-identifier (shader:shader-object-name helper))
+              :name (hlsl-helper-name-for context helper)
               :parameters parameters
               :statements (nconc binding-statements result-pending)
               :result result :origin helper)))
@@ -1874,6 +1902,7 @@ declarations, so the pixel input signature mirrors it exactly."
            (if comparison-samplers-p
                comparison-samplers
                (shader:shader-comparison-samplers specification)))))
+    (register-hlsl-helper-names context specification entry-point-name)
     (multiple-value-bind (declarations entry-point)
         (if (eq :compute (shader:shader-specification-stage specification))
             (lower-hlsl-compute-specification context entry-point-name)

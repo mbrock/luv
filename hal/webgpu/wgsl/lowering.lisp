@@ -168,6 +168,9 @@ elements are atomic<u32>, so every access to them is atomic.")
     :accessor wgsl-context-declared-names
     :documentation "Every name the module or its entry function declares,
 so a later local neither redeclares one nor hides a resource.")
+   (helper-names
+    :initform (make-hash-table :test #'eq)
+    :reader wgsl-context-helper-names)
    (temporary-counter :initform 0 :accessor wgsl-context-temporary-counter)
    (encountered-overrides :initform (make-hash-table :test #'eq)
                           :reader wgsl-context-encountered-overrides)))
@@ -615,7 +618,7 @@ binding of one stands for the resource it names."
                (mapcar (lambda (argument) (wgsl-text context argument))
                        (shader:shader-function-call-arguments expression)))
              (text (format nil "~A(~{~A~^, ~})"
-                           (wgsl-identifier (shader:shader-object-name helper))
+                           (wgsl-helper-name-for context helper)
                            arguments)))
         (return-from lower-wgsl-expression
           (note-wgsl-occurrence context expression text)))))
@@ -1729,6 +1732,10 @@ Reading a storage texture, alone or beside writing it, is one."
 
 ;;; Specifications.
 
+(defun wgsl-helper-name-for (context helper)
+  (or (gethash helper (wgsl-context-helper-names context))
+      (wgsl-identifier (shader:shader-object-name helper))))
+
 (defun lower-wgsl-helper-function (context helper module-declared-names)
   "Lower one outlined SHADER-HELPER-FUNCTION in an isolated function scope."
   (let ((saved-references (wgsl-context-references context))
@@ -1764,7 +1771,7 @@ Reading a storage texture, alone or beside writing it, is one."
                   (result-pending (drain-wgsl-pending-statements context)))
              (make-instance
               'wgsl-helper-function
-              :name (wgsl-identifier (shader:shader-object-name helper))
+              :name (wgsl-helper-name-for context helper)
               :return-type (wgsl-type-name
                             (shader:shader-helper-function-return-type helper)
                             (shader:shader-object-source-form helper))
@@ -1806,10 +1813,10 @@ Reading a storage texture, alone or beside writing it, is one."
     (declare-wgsl-module-name
      context entry-point-name (shader:shader-object-source-form specification))
     (dolist (helper (shader:shader-specification-helper-functions specification))
-      (declare-wgsl-module-name
-       context
-       (wgsl-identifier (shader:shader-object-name helper))
-       (shader:shader-object-source-form helper)))
+      (setf (gethash helper (wgsl-context-helper-names context))
+            (declare-wgsl-name
+             context
+             (wgsl-identifier (shader:shader-object-name helper)))))
     (let* ((module-declared-names
              (alexandria:copy-hash-table (wgsl-context-declared-names context)))
            (helpers

@@ -926,3 +926,18 @@ The player is format 1's RESUME, or a players-table RECORD."
                            (luvcraft:block-world-source block-world))
                           (game:site-luvcraft-cell source built)))
         (is eq stone (terrain:scene-material-placement-at scene mined))))))
+
+(define-test creature-surface-shader-preserves-outlined-helpers
+  (let* ((fragment (host::creature-shader-specification :fragment t))
+         (helpers (luv.shader:shader-specification-helper-functions fragment))
+         (msl (luv.msl:msl-document-source (luv.msl:compile-msl fragment))))
+    (true (plusp (length helpers)))
+    (dolist (helper helpers)
+      (true (search (format nil "static ~A ~A("
+                            (luv.msl::msl-type-name
+                             (luv.shader:shader-helper-function-return-type helper)
+                             (luv.shader:shader-object-source-form helper))
+                            (luv.msl::msl-identifier
+                             (luv.shader:shader-object-name helper)))
+                    msl)))
+    (true (plusp (length (luv.spir-v:assemble-shader-specification fragment))))))

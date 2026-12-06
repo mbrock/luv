@@ -240,7 +240,30 @@ so every access to them is atomic.")
    (local-names
     :initform (make-hash-table :test #'equal)
     :accessor msl-context-local-names)
+   (helper-names
+    :initform (make-hash-table :test #'eq)
+    :reader msl-context-helper-names)
    (temporary-counter :initform 0 :accessor msl-context-temporary-counter)))
+
+(defun register-msl-helper-names (context target specification)
+  "Assign each SHADER-HELPER-FUNCTION in SPECIFICATION a unique MSL name."
+  (let ((used (make-hash-table :test #'equal))
+        (names (msl-context-helper-names context)))
+    (setf (gethash (msl-entry-point-name-for target specification) used) t)
+    (dolist (helper (shader:shader-specification-helper-functions specification))
+      (let* ((base (msl-identifier (shader:shader-object-name helper)))
+             (name (if (not (gethash base used))
+                       base
+                       (loop for ordinal from 2
+                             for candidate = (format nil "~A_~D" base ordinal)
+                             unless (gethash candidate used)
+                               return candidate))))
+        (setf (gethash name used) t
+              (gethash helper names) name)))))
+
+(defun msl-helper-name-for (context helper)
+  (or (gethash helper (msl-context-helper-names context))
+      (msl-identifier (shader:shader-object-name helper))))
 
 (defun drain-msl-pending-statements (context)
   (prog1 (msl-context-pending-statements context)
@@ -503,7 +526,7 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
                           (lower-msl-expression context argument)))
                        (shader:shader-function-call-arguments expression)))
              (text (format nil "~A(~{~A~^, ~})"
-                           (msl-identifier (shader:shader-object-name helper))
+                           (msl-helper-name-for context helper)
                            arguments)))
         (return-from lower-msl-expression
           (note-msl-occurrence context expression text)))))
@@ -1988,7 +2011,7 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
               :return-type (msl-type-name
                             (shader:shader-helper-function-return-type helper)
                             (shader:shader-object-source-form helper))
-              :name (msl-identifier (shader:shader-object-name helper))
+              :name (msl-helper-name-for context helper)
               :parameters parameters
               :statements (nconc binding-statements result-pending)
               :result result :origin helper)))
@@ -2226,6 +2249,7 @@ buffers; textures and samplers have their own.  Reject a shared index."
                          :atomic-targets
                          (shader:shader-specification-atomic-targets
                           specification))))
+    (register-msl-helper-names context target specification)
     (case (shader:shader-specification-stage specification)
       ((:vertex :fragment)
        (lower-traditional-msl-specification target specification context))

@@ -5696,6 +5696,62 @@ and return the helpers in callee-before-caller topological order."
               (visit-helper (gethash key selected))))
           (nreverse sorted))))))
 
+(defun collect-referenced-shader-helpers (bindings statements)
+  "Collect every SHADER-HELPER-FUNCTION referenced by calls reachable from
+BINDINGS and STATEMENTS, returned in callee-before-caller topological order."
+  (let ((seen (make-hash-table :test #'eq))
+        (visited (make-hash-table :test #'eq))
+        (sorted nil))
+    (labels ((walk (node)
+               (unless (gethash node seen)
+                 (setf (gethash node seen) t)
+                 (typecase node
+                   (shader-reference
+                    (let ((target (shader-reference-target node)))
+                      (when (typep target 'shader-binding)
+                        (walk (shader-binding-expression target)))))
+                   (shader-let
+                    (dolist (binding (shader-function-call-bindings node))
+                      (walk (shader-binding-expression binding)))
+                    (walk (shader-function-call-result node)))
+                   (shader-function-call
+                    (dolist (argument (shader-function-call-arguments node))
+                      (walk argument))
+                    (let ((helper (shader-function-call-helper node)))
+                      (if helper
+                          (visit-helper helper)
+                          (progn
+                            (dolist (binding (shader-function-call-bindings node))
+                              (unless (typep binding 'shader-function-parameter-binding)
+                                (walk (shader-binding-expression binding))))
+                            (walk (shader-function-call-result node))))))
+                   (t
+                    (dolist (child (shader-expression-children node))
+                      (walk child))))))
+             (visit-helper (helper)
+               (unless (gethash helper visited)
+                 (setf (gethash helper visited) t)
+                 (dolist (binding (shader-helper-function-bindings helper))
+                   (walk (shader-binding-expression binding)))
+                 (walk (shader-helper-function-result helper))
+                 (push helper sorted))))
+      (dolist (binding bindings)
+        (walk (shader-binding-expression binding)))
+      (dolist (statement statements)
+        (dolist (expression (shader-statement-expressions statement))
+          (walk expression))))
+    (nreverse sorted)))
+
+(defmethod initialize-instance :after
+    ((specification shader-specification)
+     &key (helper-functions nil helper-functions-supplied-p))
+  (declare (ignore helper-functions))
+  (unless helper-functions-supplied-p
+    (setf (slot-value specification 'helper-functions)
+          (collect-referenced-shader-helpers
+           (shader-specification-bindings specification)
+           (shader-specification-statements specification)))))
+
 (defun parse-workgroup-size (form options)
   (unless (and (listp form) (= (length form) 3)
                (every (lambda (value) (typep value '(integer 1 *))) form))

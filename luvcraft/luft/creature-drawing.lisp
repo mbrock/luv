@@ -103,6 +103,14 @@
                             (luv.shader:shader-specification-outputs extra))
            :resources (append (luv.shader:shader-specification-resources old)
                               (luv.shader:shader-specification-resources extra))
+           :math-mode (if (or (eq :precise (luv.shader:shader-specification-math-mode old))
+                              (eq :precise (luv.shader:shader-specification-math-mode extra)))
+                          :precise :default)
+           :helper-functions
+           (remove-duplicates
+            (append (luv.shader:shader-specification-helper-functions old)
+                    (luv.shader:shader-specification-helper-functions extra))
+            :test #'eq :from-end t)
            :bindings (append (luv.shader:shader-specification-bindings old)
                              (luv.shader:shader-specification-bindings extra))
            :statements
