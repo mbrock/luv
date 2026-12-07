@@ -373,6 +373,22 @@ interpolation at the same location."
           (error 'shader-language-error
                  :form (shader-object-source-form input)
                  :reason :stage-interface-interpolation-mismatch
+                 :details (list (shader-object-source-form output))))
+        (unless (optional-shader-semantics=
+                 #'math:quantity-specification=
+                 (shader-declaration-quantity-specification input)
+                 (shader-declaration-quantity-specification output))
+          (error 'shader-language-error
+                 :form (shader-object-source-form input)
+                 :reason :stage-interface-quantity-mismatch
+                 :details (list (shader-object-source-form output))))
+        (unless (optional-shader-semantics=
+                 #'math:quantity-layout=
+                 (shader-declaration-quantity-layout input)
+                 (shader-declaration-quantity-layout output))
+          (error 'shader-language-error
+                 :form (shader-object-source-form input)
+                 :reason :stage-interface-quantity-layout-mismatch
                  :details (list (shader-object-source-form output))))))))
 
 (defun shader-color-outputs (fragment)

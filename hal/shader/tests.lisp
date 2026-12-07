@@ -1013,11 +1013,12 @@
                      :dimension :length :unit :kilometre))
             '(max left right))))
     (true (equal
-           '(:invalid-quantity-operation :unknown-operator)
+           '(:invalid-quantity-operation
+             :transcendental-requires-dimensionless-operand)
            (reason-for
             '((value :float :location 0 :quantity :distance
                      :dimension :length :unit :metre))
-            '(abs value))))
+            '(exp value))))
     (true (equal
            '(:missing-quantity-specification (RIGHT))
            (reason-for
@@ -3018,3 +3019,162 @@ Return NIL on success or without the tool, else its report."
     (true (search "OFFSET 124" forms))
     (true (search "MATRIX-STRIDE 16" forms))
     (parachute:is eq nil (spir-v-validation-diagnostics specification))))
+
+(math:define-quantity :probe-elevation :kind :length :character :point)
+(math:define-quantity :probe-world-pos :kind :length :character :point
+  :components (:probe-world-x :probe-world-y :probe-world-z))
+(math:define-quantity :probe-run :kind :length)
+
+(shader:define-shader-struct probe-typed-sample
+  (elevation :float :quantity :probe-elevation :unit :metre)
+  (flags :uint))
+
+(define-test shader-math-buffers-structs-and-mutables-preserve-quantities
+  (let* ((spec
+           (shader:parse-shader-specification
+            'typed-compute-probe
+            '(:stage :compute :workgroup-size (64 1 1)
+              :inputs ((gid :uvec3 :built-in :global-invocation-id))
+              :shared ((scratch :float 64 :quantity :probe-elevation :unit :metre))
+              :resources
+              ((params :uniform-block :binding 0
+                       :members
+                       ((world-origin :vec4
+                         :components
+                         ((:xyz :quantity :probe-world-pos :unit :metre)
+                          (:w :quantity :angle :unit :radian)))
+                        (spacing :vec4
+                         :components
+                         ((:x :quantity :probe-run :unit :metre)
+                          (:y :quantity :probe-run :unit :metre)))))
+               (heights :storage-buffer :binding 1 :element :float
+                        :element-quantity :probe-elevation :element-unit :metre
+                        :access :read-write)
+               (samples :storage-buffer :binding 2 :element probe-typed-sample
+                        :access :read-write)
+               (image :read-write-texture-2d :binding 0 :format :r32f
+                      :sample-components
+                      ((:x :quantity :probe-elevation :unit :metre)))))
+            '((let* ((idx (swizzle gid :x))
+                     (h (shader:buffer-element heights idx))
+                     (dx (swizzle spacing :x))
+                     (dz (swizzle spacing :y))
+                     (diag (sqrt (+ (* dx dx) (* dz dz))))
+                     (mag (abs (- h h)))
+                     (angle (swizzle world-origin :w))
+                     (wave (* diag (sin angle)))
+                     (pos-xz (swizzle (swizzle world-origin :xyz) :xz))
+                     (unit-xz (normalize (- pos-xz pos-xz)))
+                     (s (shader:buffer-element samples idx))
+                     (se (probe-typed-sample-elevation s)))
+                (shader:set-shared-element scratch idx h)
+                (shader:let-vars ((acc (quantity 0.0 :unit :metre)))
+                  (shader:set-var acc (+ acc wave))
+                  (shader:set-buffer-element
+                   heights idx
+                   (+ (shader:shared-element scratch idx)
+                      (interpret (+ acc (assume-quantity (representation mag)
+                                                         :unit :metre))
+                                 :quantity :probe-elevation :unit :metre
+                                 :character :difference))))
+                (shader:set-buffer-element
+                 samples idx
+                 (make-probe-typed-sample
+                  :elevation (+ se (assume-quantity
+                                    (representation (swizzle unit-xz :x))
+                                    :quantity :probe-elevation
+                                    :unit :metre
+                                    :character :difference))
+                  :flags idx))
+                (shader:set-texel
+                 image (uvec2 idx (uint 0))
+                 (assume-quantity
+                  (vec4 (representation h) 0.0 0.0 1.0)
+                  :components ((:x :quantity :probe-elevation :unit :metre)))))))))
+    (parachute:is eq nil (spir-v-validation-diagnostics spec)))
+  ;; Fragment fract, derivative-x, and derivative-y preserve unit as difference.
+  (let* ((frag
+           (shader:parse-shader-specification
+            'typed-fragment-deriv-probe
+            '(:stage :fragment
+              :inputs ((h :float :location 0
+                          :quantity :probe-elevation :unit :metre))
+              :outputs ((out-dh :float :location 0
+                                :quantity :probe-elevation :unit :metre
+                                :character :difference)))
+            '((let* ((dhx (shader:derivative-x h))
+                     (dhy (shader:derivative-y h))
+                     (fh (shader:fract h)))
+                (set-output out-dh (+ dhx dhy fh)))))))
+    (parachute:is eq nil (spir-v-validation-diagnostics frag)))
+  ;; Negative checks: mismatched stores into buffers, structs, shared arrays,
+  ;; mutable locals, and storage textures are all rejected at parse time.
+  (flet ((compute-reason (resources body &key shared)
+           (handler-case
+               (progn
+                 (shader:parse-shader-specification
+                  'typed-compute-reject-probe
+                  `(:stage :compute :workgroup-size (64 1 1)
+                    :inputs ((gid :uvec3 :built-in :global-invocation-id))
+                    ,@(when shared `(:shared ,shared))
+                    :resources ,resources)
+                  (list body))
+                 nil)
+             (shader:shader-language-error (condition)
+               (shader:shader-language-error-reason condition)))))
+    (true (eq :buffer-element-quantity-mismatch
+              (compute-reason
+               '((heights :storage-buffer :binding 0 :element :float
+                          :element-quantity :probe-elevation :element-unit :metre
+                          :access :read-write))
+               '(shader:set-buffer-element heights (swizzle gid :x)
+                 (quantity 1.0 :quantity :probe-run :unit :metre)))))
+    (true (eq :element-semantics-on-non-storage-buffer
+              (compute-reason
+               '((tex :texture-2d :binding 0
+                      :element-quantity :probe-elevation :element-unit :metre))
+               '(when t))))
+    (true (eq :element-semantics-on-composite-buffer
+              (compute-reason
+               '((samples :storage-buffer :binding 0 :element probe-typed-sample
+                          :element-quantity :probe-elevation :element-unit :metre))
+               '(when t))))
+    (true (eq :struct-field-quantity-mismatch
+              (compute-reason
+               '((samples :storage-buffer :binding 0 :element probe-typed-sample
+                          :access :read-write))
+               '(shader:set-buffer-element
+                 samples (swizzle gid :x)
+                 (make-probe-typed-sample
+                  :elevation (quantity 1.0 :quantity :probe-run :unit :metre)
+                  :flags (swizzle gid :x))))))
+    (true (eq :set-var-quantity-mismatch
+              (compute-reason
+               '()
+               '(shader:let-vars ((acc (quantity 0.0 :quantity :probe-run
+                                                 :unit :metre)))
+                  (shader:set-var
+                   acc (quantity 1.0 :quantity :probe-elevation
+                                 :unit :metre))))))
+    (true (eq :set-var-quantity-mismatch
+              (compute-reason
+               '()
+               '(shader:let-vars ((acc 0.0))
+                  (shader:set-var
+                   acc (quantity 1.0 :quantity :probe-run :unit :metre))))))
+    (true (eq :shared-element-quantity-mismatch
+              (compute-reason
+               '()
+               '(shader:set-shared-element
+                 scratch (swizzle gid :x)
+                 (quantity 1.0 :quantity :probe-run :unit :metre))
+               :shared '((scratch :float 64 :quantity :probe-elevation
+                                  :unit :metre)))))
+    (true (eq :texel-quantity-mismatch
+              (compute-reason
+               '((image :read-write-texture-2d :binding 0 :format :r32f
+                        :sample-quantity :probe-elevation :sample-unit :metre))
+               '(shader:set-texel
+                 image (uvec2 (swizzle gid :x) (uint 0))
+                 (quantity (vec4 1.0 0.0 0.0 1.0)
+                           :quantity :probe-run :unit :metre)))))))

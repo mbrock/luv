@@ -338,6 +338,25 @@ texture's type, so a layer can appear exactly for arrays."
              :details (list (shader-type-sample-result-type type)
                             (shader-type-name
                              (shader-expression-type value)))))
+    (let ((expected (shader-resource-sample-quantity-specification texture))
+          (actual (shader-expression-quantity-specification value))
+          (expected-layout (shader-resource-sample-quantity-layout texture))
+          (actual-layout (shader-expression-quantity-layout value)))
+      (when (and expected
+                 (or (not (shader-expression-quantity-checked-p value))
+                     (null actual)
+                     (not (math:quantity-specification= expected actual))))
+        (error 'shader-language-error
+               :form form :reason :texel-quantity-mismatch
+               :details (list expected actual)))
+      (when (and expected-layout
+                 (or (not (shader-expression-quantity-checked-p value))
+                     (null actual-layout)
+                     (not (math:quantity-layout=
+                           expected-layout actual-layout))))
+        (error 'shader-language-error
+               :form form :reason :texel-quantity-layout-mismatch
+               :details (list expected-layout actual-layout))))
     (make-instance 'shader-texel-store
                    :texture texture :coordinate coordinate :value value
                    :source-form form)))

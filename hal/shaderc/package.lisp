@@ -2,6 +2,8 @@
   (:use #:cl #:luv.shader)
   ;; The language's STEP is the smoothstep family's edge test, not CL:STEP.
   (:shadowing-import-from #:luv.shader #:step)
+  (:import-from #:luv.arithmetic
+                #:define-quantity-kind #:define-unit #:define-quantity)
   (:documentation
    "The package luv-shaderc reads shader source files in, unless a file
 says IN-PACKAGE: Common Lisp plus the shader language, so a file can be
@@ -9,7 +11,8 @@ plain DEFINE-SHADER and DEFINE-SHADER-PROGRAM forms."))
 
 (defpackage #:luv.shaderc
   (:use #:cl)
-  (:local-nicknames (#:shader #:luv.shader)
+  (:local-nicknames (#:math #:luv.arithmetic)
+                    (#:shader #:luv.shader)
                     (#:msl #:luv.msl)
                     (#:hlsl #:luv.hlsl)
                     (#:spv #:luv.spir-v)

@@ -64,6 +64,8 @@
            #:shader-struct-field-index
            #:shader-struct-field-offset
            #:shader-struct-field-accessor
+           #:shader-struct-field-quantity-specification
+           #:shader-struct-field-quantity-layout
            #:shader-struct-operation
            #:shader-struct-construction
            #:shader-struct-construction-values
@@ -98,6 +100,8 @@
            #:shader-storage-buffer
            #:shader-storage-buffer-element-type
            #:shader-storage-buffer-element-stride
+           #:shader-storage-buffer-element-quantity-specification
+           #:shader-storage-buffer-element-quantity-layout
            #:shader-storage-buffer-access
            #:shader-storage-buffer-writable-p
            #:shader-buffer-store

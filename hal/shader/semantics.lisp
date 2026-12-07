@@ -139,6 +139,13 @@
 (defmethod shader-origin-quantity-specification ((origin shader-resource))
   (shader-resource-sample-quantity-specification origin))
 
+(defmethod shader-origin-quantity-specification
+    ((origin shader-storage-buffer))
+  (shader-storage-buffer-element-quantity-specification origin))
+
+(defmethod shader-origin-quantity-specification ((origin shader-struct-field))
+  (shader-struct-field-quantity-specification origin))
+
 (defgeneric shader-origin-quantity-layout (origin)
   (:documentation "Return the component quantity layout carried by ORIGIN."))
 
@@ -160,6 +167,12 @@
 
 (defmethod shader-origin-quantity-layout ((origin shader-resource))
   (shader-resource-sample-quantity-layout origin))
+
+(defmethod shader-origin-quantity-layout ((origin shader-storage-buffer))
+  (shader-storage-buffer-element-quantity-layout origin))
+
+(defmethod shader-origin-quantity-layout ((origin shader-struct-field))
+  (shader-struct-field-quantity-layout origin))
 
 (defvar *emit-unannotated-comments* t
   "When NIL, omit the boilerplate unannotated-value comment while keeping real

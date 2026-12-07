@@ -365,6 +365,60 @@ the structures it contains.  #V16OXI"
                     declaration)))))))
     (nreverse types)))
 
+(defun factor-power-json (power)
+  (if (integerp power)
+      power
+      (format nil "~D/~D" (numerator power) (denominator power))))
+
+(defun factor-product-json (factors)
+  `(:array
+    ,@(mapcar (lambda (factor)
+                `(:array ,(string-downcase (symbol-name (car factor)))
+                         ,(factor-power-json (cdr factor))))
+              factors)))
+
+(defun quantity-specification-json (specification)
+  `(:object
+    ,@(when (math:quantity-specification-name specification)
+        `(("name" . ,(string-downcase
+                      (symbol-name
+                       (math:quantity-specification-name specification))))))
+    ,@(when (math:quantity-specification-kind specification)
+        `(("kind" . ,(string-downcase
+                      (symbol-name
+                       (math:quantity-specification-kind specification))))))
+    ("dimension" . ,(factor-product-json
+                     (math:dimension-factors
+                      (math:quantity-specification-dimension specification))))
+    ("unit" . ,(factor-product-json
+                (math:unit-expression-factors
+                 (math:quantity-specification-unit specification))))
+    ("character" . ,(string-downcase
+                     (symbol-name
+                      (math:quantity-specification-character specification))))
+    ,@(when (math:quantity-specification-non-negative-p specification)
+        '(("non_negative" . :true)))))
+
+(defun quantity-layout-json (layout)
+  `(:array
+    ,@(mapcar
+       (lambda (projection)
+         `(:object
+           ("lanes" . ,(coerce
+                        (mapcar (lambda (position) (char "xyzw" position))
+                                (math:quantity-projection-positions projection))
+                        'string))
+           ("quantity" . ,(quantity-specification-json
+                           (math:quantity-projection-specification projection)))))
+       (math:quantity-layout-projections layout))))
+
+(defun semantics-json-fields (specification layout)
+  (append
+   (when specification
+     `(("quantity" . ,(quantity-specification-json specification))))
+   (when layout
+     `(("components" . ,(quantity-layout-json layout))))))
+
 (defun struct-json (struct)
   `(:object
     ("name" . ,(json-type-name struct))
@@ -379,7 +433,11 @@ the structures it contains.  #V16OXI"
                                   (shader:shader-object-name field)))
                       ("type" . ,(json-type-name
                                   (shader:shader-struct-field-type field)))
-                      ("offset" . ,(shader:shader-struct-field-offset field))))
+                      ("offset" . ,(shader:shader-struct-field-offset field))
+                      ,@(semantics-json-fields
+                         (shader:shader-struct-field-quantity-specification
+                          field)
+                         (shader:shader-struct-field-quantity-layout field))))
                   (shader:shader-struct-type-fields struct))))))
 
 (defun stage-file-name (compiled stage extension)
@@ -444,7 +502,11 @@ its place there too."
                         ("type" . ,(json-type-name
                                     (shader:shader-declaration-type member)))
                         ("offset" . ,(shader:shader-uniform-member-offset
-                                      member))))
+                                      member))
+                        ,@(semantics-json-fields
+                           (shader:shader-declaration-quantity-specification
+                            member)
+                           (shader:shader-declaration-quantity-layout member))))
                     (shader:shader-uniform-block-members declaration))))))
           (shader:shader-storage-buffer
            `(("element" . ,(json-type-name
@@ -457,12 +519,28 @@ its place there too."
                                   (shader:shader-storage-buffer-element-type
                                    declaration))))))
              ("stride" . ,(shader:shader-storage-buffer-element-stride
-                           declaration))))
+                           declaration))
+             ,@(semantics-json-fields
+                (shader:shader-storage-buffer-element-quantity-specification
+                 declaration)
+                (shader:shader-storage-buffer-element-quantity-layout
+                 declaration))))
           (shader:shader-resource
            (let ((format (shader:shader-type-storage-format
-                          (shader:shader-declaration-type declaration))))
-             (when format
-               `(("format" . ,(string-downcase (symbol-name format))))))))
+                          (shader:shader-declaration-type declaration)))
+                 (transfer (shader:shader-resource-sample-transfer
+                            declaration)))
+             (append
+              (when format
+                `(("format" . ,(string-downcase (symbol-name format)))))
+              (when transfer
+                `(("sample_transfer"
+                   . ,(substitute #\_ #\-
+                                  (string-downcase (symbol-name transfer))))))
+              (semantics-json-fields
+               (shader:shader-resource-sample-quantity-specification
+                declaration)
+               (shader:shader-resource-sample-quantity-layout declaration))))))
       ("msl" . ,(format nil "[[~A(~D)]]"
                         (ecase (shader:shader-program-resource-family resource)
                           (:buffer "buffer")
@@ -549,7 +627,12 @@ its place there too."
                                            output))
                            ("type" . ,(json-type-name
                                        (shader:shader-declaration-type
-                                        output)))))
+                                        output)))
+                           ,@(semantics-json-fields
+                              (shader:shader-declaration-quantity-specification
+                               output)
+                              (shader:shader-declaration-quantity-layout
+                               output))))
                        (shader:shader-program-linkage-color-outputs
                         linkage))))
          ("color_outputs"
@@ -591,12 +674,17 @@ its place there too."
                  scalar
                  (format nil "std::array<~A, ~D>" scalar count)))))))
 
+(defun write-cpp-semantic-comments (origin stream)
+  (dolist (sentence (shader:shader-semantic-sentences origin))
+    (format stream "    // ~A~%" sentence)))
+
 (defun write-struct-header (struct stream)
   "STRUCT as a C++ structure whose size and every offset are asserted to
 be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
   (let ((type (camel-identifier (shader:shader-type-name struct))))
     (format stream "  struct ~A {~%" type)
     (dolist (field (shader:shader-struct-type-fields struct))
+      (write-cpp-semantic-comments field stream)
       (format stream "    ~A ~A;~%"
               (cpp-field-type (shader:shader-struct-field-type field))
               (snake-identifier (shader:shader-object-name field))))
@@ -657,6 +745,7 @@ be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
           (dolist (member (shader:shader-uniform-block-members declaration))
             ;; A vec4 lane is four floats; a mat4 is its four columns'
             ;; lanes, column-major: element (row r, column c) is [4c + r].
+            (write-cpp-semantic-comments member stream)
             (format stream "    std::array<float, ~D> ~A;~%"
                     (floor (shader:shader-type-byte-size
                             (shader:shader-declaration-type member))

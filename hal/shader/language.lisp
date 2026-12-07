@@ -370,6 +370,14 @@ colour transfer of the value returned by sampling."))
   ((element-type
     :initarg :element-type
     :reader shader-storage-buffer-element-type)
+   (element-quantity-specification
+    :initarg :element-quantity-specification
+    :initform nil
+    :reader shader-storage-buffer-element-quantity-specification)
+   (element-quantity-layout
+    :initarg :element-quantity-layout
+    :initform nil
+    :reader shader-storage-buffer-element-quantity-layout)
    (access
     :initarg :access
     :initform :read
@@ -1164,9 +1172,8 @@ ordering also covers storage buffers and storage textures."))
 
 (defmethod shader-expression-quantity-checked-p
     ((expression shader-buffer-element))
-  ;; Buffer elements are raw representations until a shader interprets them.
-  (declare (ignore expression))
-  nil)
+  (or (shader-expression-quantity-specification expression)
+      (shader-expression-quantity-layout expression)))
 
 (defmethod lang:arithmetic-expression-quantity-checked-p
     ((expression shader-payload-element))
@@ -1806,6 +1813,29 @@ silent loss of meaning."
     ((operator (eql 'vec4)) operands source-form)
   (infer-vector-constructor-quantity-specification
    operator operands source-form))
+
+(defun infer-difference-unary-quantity (operands source-form)
+  (let ((operand (first operands)))
+    (when (shader-expression-quantity-checked-p operand)
+      (require-semantic-operands operands source-form '(0))
+      (math:copy-quantity-specification
+       (shader-expression-quantity-specification operand)
+       :character :difference))))
+
+(defmethod infer-shader-call-quantity-specification
+    ((operator (eql 'fract)) operands source-form)
+  (declare (ignore operator))
+  (infer-difference-unary-quantity operands source-form))
+
+(defmethod infer-shader-call-quantity-specification
+    ((operator (eql 'derivative-x)) operands source-form)
+  (declare (ignore operator))
+  (infer-difference-unary-quantity operands source-form))
+
+(defmethod infer-shader-call-quantity-specification
+    ((operator (eql 'derivative-y)) operands source-form)
+  (declare (ignore operator))
+  (infer-difference-unary-quantity operands source-form))
 
 (defmethod infer-shader-call-type (operator operands source-form)
   (declare (ignore operands))
@@ -2788,6 +2818,14 @@ call's parameter."
    (type
     :initarg :type
     :reader shader-struct-field-type)
+   (quantity-specification
+    :initarg :quantity-specification
+    :initform nil
+    :reader shader-struct-field-quantity-specification)
+   (quantity-layout
+    :initarg :quantity-layout
+    :initform nil
+    :reader shader-struct-field-quantity-layout)
    (index
     :initarg :index
     :reader shader-struct-field-index)
@@ -2902,7 +2940,10 @@ SYMBOL -> (STRUCT . FIELD), with FIELD :CONSTRUCTOR for the constructor.")
                 for field-form in field-forms
                 for index from 0
                 collect
-                (destructuring-bind (field-name field-type) field-form
+                (destructuring-bind
+                    (field-name field-type
+                     &key quantity dimension unit affine-p character components)
+                    field-form
                   (unless (symbolp field-name)
                     (error 'shader-language-error
                            :form field-form :reason :invalid-struct-field))
@@ -2916,13 +2957,22 @@ SYMBOL -> (STRUCT . FIELD), with FIELD :CONSTRUCTOR for the constructor.")
                       (error 'shader-language-error
                              :form field-form :reason :opaque-struct-field
                              :details field-type))
-                    (make-instance
-                     'shader-struct-field
-                     :name field-name :struct struct :type type :index index
-                     :accessor (intern (format nil "~A-~A" (symbol-name name)
-                                               (symbol-name field-name))
-                                       package)
-                     :source-form field-form)))))
+                    (let ((specification
+                            (parse-declaration-quantity-specification
+                             quantity dimension unit
+                             (declared-character affine-p character)
+                             type field-form)))
+                      (make-instance
+                       'shader-struct-field
+                       :name field-name :struct struct :type type :index index
+                       :quantity-specification specification
+                       :quantity-layout
+                       (parse-declaration-quantity-layout
+                        components type field-form specification)
+                       :accessor (intern (format nil "~A-~A" (symbol-name name)
+                                                 (symbol-name field-name))
+                                         package)
+                       :source-form field-form))))))
     (compute-shader-struct-layout struct)
     struct))
 
@@ -3023,8 +3073,8 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
     ((expression shader-struct-field-read))
   (shader-expression-source-form expression))
 
-;;; Structure values and their fields are raw representations, like buffer
-;;; elements: a field means something once a shader interprets it.
+;;; Structure values are aggregate records; individual fields carry whatever
+;;; quantity specification or layout the structure declared for them.
 (defmethod shader-expression-quantity-checked-p
     ((expression shader-struct-construction))
   (declare (ignore expression))
@@ -3032,8 +3082,8 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
 
 (defmethod shader-expression-quantity-checked-p
     ((expression shader-struct-field-read))
-  (declare (ignore expression))
-  nil)
+  (or (shader-expression-quantity-specification expression)
+      (shader-expression-quantity-layout expression)))
 
 (defmethod lang:arithmetic-expression-quantity-checked-p
     ((expression shader-struct-construction))
@@ -3042,8 +3092,7 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
 
 (defmethod lang:arithmetic-expression-quantity-checked-p
     ((expression shader-struct-field-read))
-  (declare (ignore expression))
-  nil)
+  (shader-expression-quantity-checked-p expression))
 
 (defun parse-shader-struct-operation (struct field form environment)
   (if (eq field :constructor)
@@ -3075,6 +3124,35 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
                                    (shader-struct-field-type field))
                                   (shader-type-name
                                    (shader-expression-type expression)))))
+                   (let ((expected
+                           (shader-struct-field-quantity-specification field))
+                         (actual
+                           (shader-expression-quantity-specification expression))
+                         (expected-layout
+                           (shader-struct-field-quantity-layout field))
+                         (actual-layout
+                           (shader-expression-quantity-layout expression)))
+                     (when (and expected
+                                (or (not (shader-expression-quantity-checked-p
+                                          expression))
+                                    (null actual)
+                                    (not (math:quantity-specification=
+                                          expected actual))))
+                       (error 'shader-language-error
+                              :form form :reason :struct-field-quantity-mismatch
+                              :details (list (shader-object-name field)
+                                             expected actual)))
+                     (when (and expected-layout
+                                (or (not (shader-expression-quantity-checked-p
+                                          expression))
+                                    (null actual-layout)
+                                    (not (math:quantity-layout=
+                                          expected-layout actual-layout))))
+                       (error 'shader-language-error
+                              :form form
+                              :reason :struct-field-quantity-layout-mismatch
+                              :details (list (shader-object-name field)
+                                             expected-layout actual-layout))))
                    (push (cons field expression) values)))
         (let ((missing (remove-if (lambda (field) (assoc field values))
                                   (shader-struct-type-fields struct))))
@@ -3104,7 +3182,10 @@ NAME-FIELD-NAME for each field, as DEFSTRUCT names them.  #V16OXI"
           (make-instance 'shader-struct-field-read
                          :operand operand :field field
                          :type (shader-struct-field-type field)
-                         :quantity-specification nil :quantity-layout nil
+                         :quantity-specification
+                         (shader-struct-field-quantity-specification field)
+                         :quantity-layout
+                         (shader-struct-field-quantity-layout field)
                          :source-form form)))))
 
 (defun shader-specification-struct-types (specification)
@@ -3810,8 +3891,10 @@ syntax, such as SWIZZLE's component designator, replaces parsing wholesale."))
     (make-instance 'shader-buffer-element
                    :buffer buffer :index index
                    :type (shader-storage-buffer-element-type buffer)
-                   :quantity-specification nil
-                   :quantity-layout nil
+                   :quantity-specification
+                   (shader-storage-buffer-element-quantity-specification buffer)
+                   :quantity-layout
+                   (shader-storage-buffer-element-quantity-layout buffer)
                    :source-form form)))
 
 (defun shader-constant-integer-value (form)
@@ -4666,6 +4749,8 @@ NIL leaves the character to the named definition; T is the historical
   (destructuring-bind
       (name type &key (set 0) binding members element (access nil access-p)
                        format
+                       element-quantity element-dimension element-unit
+                       element-affine-p element-character element-components
                        sample-quantity sample-dimension sample-unit
                        sample-affine-p sample-character sample-components
                        sample-transfer)
@@ -4678,6 +4763,11 @@ NIL leaves the character to the named definition; T is the historical
     (when (and element (not (shader-symbol= type :storage-buffer)))
       (error 'shader-language-error
              :form form :reason :element-on-non-storage-buffer))
+    (when (and (or element-quantity element-dimension element-unit
+                   element-affine-p element-character element-components)
+               (not (shader-symbol= type :storage-buffer)))
+      (error 'shader-language-error
+             :form form :reason :element-semantics-on-non-storage-buffer))
     (when (and access-p (not (shader-symbol= type :storage-buffer)))
       (error 'shader-language-error
              :form form :reason :access-on-non-storage-buffer))
@@ -4710,13 +4800,29 @@ NIL leaves the character to the named definition; T is the historical
          (when members
            (error 'shader-language-error
                   :form form :reason :members-on-opaque-resource))
-         (make-instance 'shader-storage-buffer
-                        :name name
-                        :type (find-shader-type :storage-buffer form)
-                        :element-type element-type
-                        :access (or access :read)
-                        :descriptor-set set :binding binding
-                        :source-form form)))
+         (when (and (or element-quantity element-dimension element-unit
+                        element-affine-p element-character element-components)
+                    (not (shader-numeric-type-p element-type)))
+           (error 'shader-language-error
+                  :form form :reason :element-semantics-on-composite-buffer
+                  :details element))
+         (let ((element-specification
+                 (parse-declaration-quantity-specification
+                  element-quantity element-dimension element-unit
+                  (declared-character element-affine-p element-character)
+                  element-type form)))
+           (make-instance 'shader-storage-buffer
+                          :name name
+                          :type (find-shader-type :storage-buffer form)
+                          :element-type element-type
+                          :element-quantity-specification element-specification
+                          :element-quantity-layout
+                          (parse-declaration-quantity-layout
+                           element-components element-type form
+                           element-specification)
+                          :access (or access :read)
+                          :descriptor-set set :binding binding
+                          :source-form form))))
       ((shader-symbol= type :uniform-block)
        (let ((block
                (make-instance 'shader-uniform-block
@@ -5131,6 +5237,27 @@ NIL leaves the character to the named definition; T is the historical
                              (shader-storage-buffer-element-type buffer))
                             (shader-type-name
                              (shader-expression-type value)))))
+    (let ((expected
+            (shader-storage-buffer-element-quantity-specification buffer))
+          (actual (shader-expression-quantity-specification value))
+          (expected-layout
+            (shader-storage-buffer-element-quantity-layout buffer))
+          (actual-layout (shader-expression-quantity-layout value)))
+      (when (and expected
+                 (or (not (shader-expression-quantity-checked-p value))
+                     (null actual)
+                     (not (math:quantity-specification= expected actual))))
+        (error 'shader-language-error
+               :form form :reason :buffer-element-quantity-mismatch
+               :details (list expected actual)))
+      (when (and expected-layout
+                 (or (not (shader-expression-quantity-checked-p value))
+                     (null actual-layout)
+                     (not (math:quantity-layout=
+                           expected-layout actual-layout))))
+        (error 'shader-language-error
+               :form form :reason :buffer-element-quantity-layout-mismatch
+               :details (list expected-layout actual-layout))))
     (make-instance 'shader-buffer-store
                    :buffer buffer :index index :value value
                    :source-form form)))

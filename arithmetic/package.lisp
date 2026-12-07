@@ -76,6 +76,7 @@
            #:quantity-specification-difference-p
            #:quantity-specification-non-negative-p
            #:quantity-specification=
+           #:copy-quantity-specification
            #:dimensionless-quantity-specification-p
            #:quantity-projection
            #:make-quantity-projection

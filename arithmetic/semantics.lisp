@@ -854,8 +854,11 @@ unpadded product definition; no runtime element object is implied."))
   "Derive the quantity selected from a homogeneous represented quantity.
 
 Selecting every position in order preserves the whole.  A single component
-of an anonymous quantity remains anonymous.  A named quantity must explicitly
-publish ordered component names; no default silently calls one axis the whole."
+of an anonymous quantity remains anonymous, and a multi-component slice of
+one remains an anonymous vector of the same unit and character.  A named
+quantity must explicitly publish ordered component names; single lanes take
+their declared component name, while multi-lane slices become anonymous
+vectors rather than silently calling a slice the whole."
   (check-type specification quantity-specification)
   (cond
     ((equal positions (loop for position below extent collect position))
@@ -875,6 +878,21 @@ publish ordered component names; no default silently calls one axis the whole."
        (copy-quantity-specification specification
                                     :name component-name
                                     :tensor-order 0)))
+    ((> (length positions) 1)
+     (let* ((whole-name (quantity-specification-name specification))
+            (component-names
+              (and whole-name (quantity-component-names whole-name))))
+       (when (and whole-name
+                  (not (and component-names
+                            (every (lambda (position)
+                                     (< position (length component-names)))
+                                   positions))))
+         (quantity-operation-error
+          'project (list specification positions)
+          :missing-quantity-projection-definition))
+       (copy-quantity-specification specification
+                                    :name nil
+                                    :tensor-order 1)))
     (t
      (quantity-operation-error
       'project (list specification positions)
@@ -1189,10 +1207,13 @@ character.  It is a linear unit conversion, not a semantic interpretation."
   (unless (= (length operands) 1)
     (quantity-operation-error operator operands :normalize-arity))
   (let ((operand (first operands)))
-    (unless (dimensionless-quantity-specification-p operand 1)
+    (when (or (quantity-specification-affine-p operand)
+              (/= (quantity-specification-tensor-order operand) 1))
       (quantity-operation-error
-       operator operands :normalize-requires-dimensionless-vector))
-    operand))
+       operator operands :normalize-requires-non-point-vector))
+    (if (dimensionless-quantity-specification-p operand 1)
+        operand
+        (make-quantity-specification nil :tensor-order 1))))
 
 (defmethod derive-quantity-specification
     ((operator (eql 'expt)) &rest operands)
@@ -1206,3 +1227,86 @@ character.  It is a linear unit conversion, not a semantic interpretation."
     (make-quantity-specification
      nil :tensor-order
      (quantity-specification-tensor-order base))))
+
+(defmethod derive-quantity-specification ((operator (eql 'abs)) &rest operands)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands :abs-arity))
+  (let ((operand (first operands)))
+    (when (quantity-specification-affine-p operand)
+      (quantity-operation-error operator operands :cannot-take-abs-of-point))
+    (copy-quantity-specification operand :character :absolute)))
+
+(defmethod derive-quantity-specification ((operator (eql 'sqrt)) &rest operands)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands :sqrt-arity))
+  (let ((operand (first operands)))
+    (when (quantity-specification-affine-p operand)
+      (quantity-operation-error operator operands :cannot-take-root-of-point))
+    (copy-quantity-specification
+     (derived-specification
+      (exponentiate-dimension (quantity-specification-dimension operand) 1/2)
+      (exponentiate-unit-expression (quantity-specification-unit operand) 1/2)
+      (quantity-specification-tensor-order operand))
+     :character (quantity-specification-character operand))))
+
+(defmethod derive-quantity-specification
+    ((operator (eql 'signum)) &rest operands)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands :signum-arity))
+  (let ((operand (first operands)))
+    (when (quantity-specification-affine-p operand)
+      (quantity-operation-error operator operands :cannot-take-sign-of-point))
+    (make-quantity-specification
+     nil :tensor-order (quantity-specification-tensor-order operand))))
+
+(defun radian-argument-specification-p (specification)
+  "Whether SPECIFICATION is a non-point radian or anonymous unitless value."
+  (let ((unit (quantity-specification-unit specification))
+        (kind (quantity-specification-kind specification)))
+    (and (not (quantity-specification-affine-p specification))
+         (dimensionless-p (quantity-specification-dimension specification))
+         (or (unitless-p unit) (unit-expression= unit :radian))
+         (or (null kind)
+             (eq kind :dimensionless)
+             (quantity-kind-subkind-p kind :angular-measure)))))
+
+(defun derive-trigonometric-specification (operator operands arity-reason)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands arity-reason))
+  (let ((operand (first operands)))
+    (when (quantity-specification-affine-p operand)
+      (quantity-operation-error
+       operator operands :cannot-apply-trigonometry-to-point))
+    (unless (radian-argument-specification-p operand)
+      (quantity-operation-error
+       operator operands :trigonometry-requires-radians))
+    (make-quantity-specification
+     nil :tensor-order (quantity-specification-tensor-order operand))))
+
+(defmethod derive-quantity-specification ((operator (eql 'sin)) &rest operands)
+  (derive-trigonometric-specification operator operands :sin-arity))
+
+(defmethod derive-quantity-specification ((operator (eql 'cos)) &rest operands)
+  (derive-trigonometric-specification operator operands :cos-arity))
+
+(defun derive-transcendental-specification (operator operands arity-reason)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands arity-reason))
+  (let ((operand (first operands)))
+    (unless (dimensionless-quantity-specification-p operand)
+      (quantity-operation-error
+       operator operands :transcendental-requires-dimensionless-operand))
+    (make-quantity-specification
+     nil :tensor-order (quantity-specification-tensor-order operand))))
+
+(defmethod derive-quantity-specification ((operator (eql 'exp)) &rest operands)
+  (derive-transcendental-specification operator operands :exp-arity))
+
+(defmethod derive-quantity-specification ((operator (eql 'log)) &rest operands)
+  (derive-transcendental-specification operator operands :log-arity))
+
+(defmethod derive-quantity-specification
+    ((operator (eql 'floor)) &rest operands)
+  (unless (= (length operands) 1)
+    (quantity-operation-error operator operands :floor-arity))
+  (first operands))

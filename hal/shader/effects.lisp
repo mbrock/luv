@@ -95,12 +95,18 @@ Return the bindings and the environment that sees them."
           (error 'shader-language-error
                  :form raw-var :reason :invalid-mutable-var-type
                  :details (shader-type-name type)))
-        (let ((var (make-instance 'shader-mutable-var
-                                  :name name :type type
-                                  :initial initial
-                                  :quantity-specification nil
-                                  :quantity-layout nil
-                                  :source-form raw-var)))
+        (let* ((checked-p (shader-expression-quantity-checked-p initial))
+               (var (make-instance
+                     'shader-mutable-var
+                     :name name :type type
+                     :initial initial
+                     :quantity-specification
+                     (and checked-p
+                          (shader-expression-quantity-specification initial))
+                     :quantity-layout
+                     (and checked-p
+                          (shader-expression-quantity-layout initial))
+                     :source-form raw-var)))
           (push var vars)
           (push (cons name var) lexical-environment))))
     (make-instance
@@ -130,6 +136,12 @@ Return the bindings and the environment that sees them."
              :form form :reason :set-var-type-mismatch
              :details (list (shader-type-name (shader-declaration-type var))
                             (shader-type-name (shader-expression-type value)))))
+    (unless (lang:arithmetic-state-compatible-p
+             (shader-mutable-var-initial var) value)
+      (error 'shader-language-error
+             :form form :reason :set-var-quantity-mismatch
+             :details (list (shader-declaration-quantity-specification var)
+                            (shader-expression-quantity-specification value))))
     (make-instance 'shader-var-assign
                    :var var :value value :source-form form)))
 
@@ -272,11 +284,15 @@ guaranteed minimum, below Direct3D's and Metal's 32 KiB.")
                 for form in forms
                 collect
                 (progn
-                  (unless (and (consp form) (= 3 (length form))
+                  (unless (and (consp form) (>= (length form) 3)
                                (symbolp (first form)))
                     (error 'shader-language-error
                            :form form :reason :invalid-shared-array))
-                  (destructuring-bind (name type count) form
+                  (destructuring-bind
+                      (name type count
+                       &key quantity dimension unit affine-p character
+                         components)
+                      form
                     (let ((element-type (find-shader-type type form)))
                       (unless (and (shader-type-component-count element-type)
                                    (null (shader-type-column-count
@@ -297,10 +313,20 @@ guaranteed minimum, below Direct3D's and Metal's 32 KiB.")
                                :form form :reason :duplicate-shared-array
                                :details name))
                       (push name names)
-                      (make-instance 'shader-shared-array
-                                     :name name :type element-type
-                                     :element-count count
-                                     :source-form form)))))))
+                      (let ((specification
+                              (parse-declaration-quantity-specification
+                               quantity dimension unit
+                               (declared-character affine-p character)
+                               element-type form)))
+                        (make-instance
+                         'shader-shared-array
+                         :name name :type element-type
+                         :quantity-specification specification
+                         :quantity-layout
+                         (parse-declaration-quantity-layout
+                          components element-type form specification)
+                         :element-count count
+                         :source-form form))))))))
     (let ((bytes (reduce #'+ arrays :key #'shader-shared-array-byte-size)))
       (when (> bytes *shared-memory-limit*)
         (error 'shader-language-error
@@ -325,13 +351,12 @@ guaranteed minimum, below Direct3D's and Metal's 32 KiB.")
 
 (defmethod shader-expression-quantity-checked-p
     ((expression shader-shared-element))
-  (declare (ignore expression))
-  nil)
+  (or (shader-expression-quantity-specification expression)
+      (shader-expression-quantity-layout expression)))
 
 (defmethod lang:arithmetic-expression-quantity-checked-p
     ((expression shader-shared-element))
-  (declare (ignore expression))
-  nil)
+  (shader-expression-quantity-checked-p expression))
 
 (define-shader-operator shared-element
   "Read one element of a compute stage's workgroup array.")
@@ -372,7 +397,10 @@ guaranteed minimum, below Direct3D's and Metal's 32 KiB.")
     (make-instance 'shader-shared-element
                    :array array :index index
                    :type (shader-declaration-type array)
-                   :quantity-specification nil :quantity-layout nil
+                   :quantity-specification
+                   (shader-declaration-quantity-specification array)
+                   :quantity-layout
+                   (shader-declaration-quantity-layout array)
                    :source-form form)))
 
 (defmethod parse-shader-statement
@@ -387,14 +415,11 @@ guaranteed minimum, below Direct3D's and Metal's 32 KiB.")
                  array (parse-shader-expression (third form) environment)
                  form))
          (value (parse-shader-expression (fourth form) environment)))
-    (unless (shader-type= (shader-declaration-type array)
-                          (shader-expression-type value))
-      (error 'shader-language-error
-             :form form :reason :shared-element-type-mismatch
-             :details (list (shader-type-name
-                             (shader-declaration-type array))
-                            (shader-type-name
-                             (shader-expression-type value)))))
+    (check-shader-store-value
+     array value form
+     :shared-element-type-mismatch
+     :shared-element-quantity-mismatch
+     :shared-element-quantity-layout-mismatch)
     (make-instance 'shader-shared-store
                    :array array :index index :value value
                    :source-form form)))

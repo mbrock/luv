@@ -101,7 +101,15 @@ resource-handle validation belongs to the host/backend, not the shader DSL."
        (shader-type= (shader-storage-buffer-element-type left)
                      (shader-storage-buffer-element-type right))
        (eq (shader-storage-buffer-access left)
-           (shader-storage-buffer-access right))))
+           (shader-storage-buffer-access right))
+       (optional-shader-semantics=
+        #'math:quantity-specification=
+        (shader-storage-buffer-element-quantity-specification left)
+        (shader-storage-buffer-element-quantity-specification right))
+       (optional-shader-semantics=
+        #'math:quantity-layout=
+        (shader-storage-buffer-element-quantity-layout left)
+        (shader-storage-buffer-element-quantity-layout right))))
 
 (defmethod shader-resource-compatible-p
     ((left shader-uniform-block) (right shader-uniform-block))

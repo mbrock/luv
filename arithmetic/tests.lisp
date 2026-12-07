@@ -524,3 +524,113 @@
           'math:quantity-operation-error)
     (fail (math:interpret-quantity-specification altitude metres)
           'math:quantity-operation-error)))
+
+(math:define-unit :test-degree
+  :reference :radian
+  :magnitude 1/180
+  :quantity-kind :angular-measure)
+
+(math:define-quantity :test-spatial-point :kind :length
+  :character :point
+  :components (:test-spatial-x :test-spatial-y :test-spatial-z))
+
+(define-test unary-math-and-normalize-derive-dimensional-semantics
+  (let* ((metres (math:make-quantity-specification :distance :unit :metre))
+         (abs-metres (math:make-quantity-specification :distance :unit :metre
+                                                       :character :absolute))
+         (area (math:derive-quantity-specification '* metres metres))
+         (abs-area (math:derive-quantity-specification '* abs-metres abs-metres))
+         (altitude (math:make-quantity-specification :altitude :unit :metre))
+         (radians (math:make-quantity-specification :angle :unit :radian))
+         (degrees (math:make-quantity-specification :angle :unit :test-degree))
+         (proportion (math:make-quantity-specification :proportion :unit :one))
+         (percent (math:make-quantity-specification :proportion :unit :percent))
+         (number (math:make-quantity-specification nil))
+         (wavenumber (math:make-quantity-specification
+                      nil :unit '((:radian 1) (:metre -1))))
+         (phase (math:derive-quantity-specification '* wavenumber metres))
+         (displacement (math:make-quantity-specification
+                        :distance :unit :metre :tensor-order 1))
+         (point-vec (math:make-quantity-specification
+                     :test-spatial-point :unit :metre :tensor-order 1)))
+    ;; SQRT halves dimension and unit exponents and preserves character.
+    (let ((root (math:derive-quantity-specification 'sqrt area))
+          (abs-root (math:derive-quantity-specification 'sqrt abs-area)))
+      (true (math:dimension= :length (math:quantity-specification-dimension root)))
+      (true (math:unit-expression= :metre (math:quantity-specification-unit root)))
+      (true (eq :difference (math:quantity-specification-character root)))
+      (true (eq :absolute (math:quantity-specification-character abs-root)))
+      (true (eq :cannot-take-root-of-point (operation-reason 'sqrt altitude))))
+    ;; ABS promotes a difference to an absolute while keeping name and unit.
+    (let ((magnitude (math:derive-quantity-specification 'abs metres)))
+      (true (eq :distance (math:quantity-specification-name magnitude)))
+      (true (math:unit-expression= :metre
+                                   (math:quantity-specification-unit magnitude)))
+      (true (eq :absolute (math:quantity-specification-character magnitude)))
+      (true (eq :cannot-take-abs-of-point (operation-reason 'abs altitude))))
+    ;; SIGNUM yields anonymous dimensionless values and rejects points.
+    (true (math:dimensionless-quantity-specification-p
+           (math:derive-quantity-specification 'signum metres) 0))
+    (true (eq :cannot-take-sign-of-point (operation-reason 'signum altitude)))
+    ;; SIN and COS accept radians, rad/m * m, and bare unitless values,
+    ;; rejecting metres, percentages, proportions, degrees, and points.
+    (dolist (operator '(sin cos))
+      (true (math:dimensionless-quantity-specification-p
+             (math:derive-quantity-specification operator radians) 0))
+      (true (math:dimensionless-quantity-specification-p
+             (math:derive-quantity-specification operator phase) 0))
+      (true (math:dimensionless-quantity-specification-p
+             (math:derive-quantity-specification operator number) 0))
+      (true (eq :trigonometry-requires-radians
+                (operation-reason operator metres)))
+      (true (eq :trigonometry-requires-radians
+                (operation-reason operator degrees)))
+      (true (eq :trigonometry-requires-radians
+                (operation-reason operator proportion)))
+      (true (eq :trigonometry-requires-radians
+                (operation-reason operator percent)))
+      (true (eq :cannot-apply-trigonometry-to-point
+                (operation-reason operator altitude))))
+    ;; EXP and LOG require dimensionless unitless non-point operands.
+    (dolist (operator '(exp log))
+      (true (math:dimensionless-quantity-specification-p
+             (math:derive-quantity-specification operator number) 0))
+      (true (math:dimensionless-quantity-specification-p
+             (math:derive-quantity-specification operator proportion) 0))
+      (true (eq :transcendental-requires-dimensionless-operand
+                (operation-reason operator metres)))
+      (true (eq :transcendental-requires-dimensionless-operand
+                (operation-reason operator percent)))
+      (true (eq :transcendental-requires-dimensionless-operand
+                (operation-reason operator altitude))))
+    ;; FLOOR preserves the specification, including affine points.
+    (true (eq altitude (math:derive-quantity-specification 'floor altitude)))
+    (true (eq metres (math:derive-quantity-specification 'floor metres)))
+    ;; NORMALIZE turns any non-point vector into a dimensionless unit vector.
+    (let ((unit-dir (math:derive-quantity-specification 'math:normalize
+                                                        displacement)))
+      (true (math:dimensionless-quantity-specification-p unit-dir 1))
+      (true (eq :normalize-requires-non-point-vector
+                (operation-reason 'math:normalize point-vec)))
+      (true (eq :normalize-requires-non-point-vector
+                (operation-reason 'math:normalize metres))))))
+
+(define-test multi-lane-projection-produces-anonymous-subvectors
+  (let* ((point (math:make-quantity-specification
+                 :test-spatial-point :unit :metre :tensor-order 1))
+         (anon-vec (math:make-quantity-specification
+                    nil :unit :metre :tensor-order 1))
+         (unnamed-axes (math:make-quantity-specification
+                        :unnamed-axes :tensor-order 1))
+         (xz (math:project-quantity-specification point '(0 2) 3))
+         (anon-xz (math:project-quantity-specification anon-vec '(0 2) 3)))
+    (true (null (math:quantity-specification-name xz)))
+    (true (math:unit-expression= :metre (math:quantity-specification-unit xz)))
+    (true (eq :point (math:quantity-specification-character xz)))
+    (true (= 1 (math:quantity-specification-tensor-order xz)))
+    (true (null (math:quantity-specification-name anon-xz)))
+    (true (math:unit-expression= :metre
+                                 (math:quantity-specification-unit anon-xz)))
+    (true (= 1 (math:quantity-specification-tensor-order anon-xz)))
+    (fail (math:project-quantity-specification unnamed-axes '(0 1) 3)
+          'math:quantity-operation-error)))

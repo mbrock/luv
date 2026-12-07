@@ -202,6 +202,14 @@ return their failures."
       (fragment :inputs '((uv :vec2 :location 0 :interpolation :flat)))
       (is eq :stage-interface-interpolation-mismatch
           (reason :vertex 'probe-vertex :fragment 'probe-fragment))
+      (fragment :inputs '((uv :vec2 :location 0 :unit :metre)))
+      (is eq :stage-interface-quantity-mismatch
+          (reason :vertex 'probe-vertex :fragment 'probe-fragment))
+      (fragment :inputs '((uv :vec2 :location 0
+                              :components ((:x :quantity :distance :unit :metre)
+                                           (:y :quantity :distance :unit :metre)))))
+      (is eq :stage-interface-quantity-layout-mismatch
+          (reason :vertex 'probe-vertex :fragment 'probe-fragment))
       (fragment :outputs '((color :vec4 :location 1)))
       (is eq :sparse-color-outputs
           (reason :vertex 'probe-vertex :fragment 'probe-fragment))
@@ -1491,6 +1499,88 @@ bind COMPILED to it, and run BODY."
         (is equal nil (native-diagnostics directory "probe_program" "fragment"))
         (is eq nil (wgsl-program-diagnostics directory))
         (let ((spv-path (merge-pathnames "probe_program.fragment.spv" directory)))
+          (when (tool-available-p "spirv-val" "--version")
+            (is eq nil (run-tool
+                        (list "spirv-val" "--target-env" "vulkan1.0"
+                              (uiop:native-namestring spv-path))))))))))
+
+(define-test shaderc-compiles-and-reflects-dimensional-shader-files
+  (with-scratch-directory (directory)
+    (let ((source-path (merge-pathnames "dimensional-probe.lisp" directory))
+          (out-dir (merge-pathnames "out/" directory)))
+      (ensure-directories-exist source-path)
+      (with-open-file (stream source-path :direction :output
+                                          :if-exists :supersede)
+        (write-string
+         "(define-quantity-kind :shaderc-rate :dimension ((:length 1) (:duration -1)))
+(define-unit :shaderc-year :reference :second :magnitude 31557600
+  :quantity-kind :duration)
+(define-quantity :shaderc-elevation :kind :length :character :point)
+(define-quantity :shaderc-spacing :kind :length)
+(define-quantity :shaderc-uplift :kind :shaderc-rate)
+
+(define-shader-struct shaderc-budget
+  (exported :float :quantity :shaderc-spacing :unit :metre)
+  (drained :uint))
+
+(define-shader dimensional-step-compute
+    (:stage :compute :workgroup-size (64 1 1) :math-mode :precise
+     :inputs ((gid :uvec3 :built-in :global-invocation-id))
+     :resources ((params :uniform-block :binding 0
+                         :members
+                         ((grid :vec4
+                           :components
+                           ((:x :quantity :shaderc-spacing :unit :metre)
+                            (:y :quantity :duration :unit :shaderc-year)
+                            (:z :quantity :shaderc-uplift
+                                :unit ((:metre 1) (:shaderc-year -1)))))))
+                 (heights :storage-buffer :binding 1 :element :float
+                          :element-quantity :shaderc-elevation :element-unit :metre
+                          :access :read-write)
+                 (budgets :storage-buffer :binding 2 :element shaderc-budget
+                          :access :read-write)))
+  (let* ((i (swizzle gid :x))
+         (dx (swizzle grid :x))
+         (dt (swizzle grid :y))
+         (uplift (swizzle grid :z))
+         (h0 (buffer-element heights i))
+         (rise (interpret (* dt uplift)
+                          :quantity :shaderc-elevation :unit :metre
+                          :character :difference))
+         (diag (sqrt (+ (* dx dx) (* dx dx)))))
+    (let-vars ((total (quantity 0.0 :quantity :shaderc-spacing :unit :metre)))
+      (set-var total (+ total (interpret diag :quantity :shaderc-spacing
+                                              :unit :metre)))
+      (set-buffer-element heights i (+ h0 rise))
+      (set-buffer-element budgets i
+                          (make-shaderc-budget :exported total :drained i)))))
+
+(define-shader-program dimensional-step
+  :compute dimensional-step-compute)
+"
+         stream))
+      (multiple-value-bind (programs written)
+          (let ((shader:*shader-programs* nil))
+            (shaderc:compile-shader-files (list source-path) :directory out-dir))
+        (is = 1 (length programs))
+        (true written)
+        (let ((json (uiop:read-file-string
+                     (merge-pathnames "dimensional_step.json" out-dir)))
+              (header (uiop:read-file-string
+                       (merge-pathnames "dimensional_step.hh" out-dir)))
+              (spv-path (merge-pathnames "dimensional_step.compute.spv" out-dir)))
+          (true (search "\"components\"" json))
+          (true (search "\"lanes\": \"x\"" json))
+          (true (search "\"name\": \"shaderc-spacing\"" json))
+          (true (search "\"name\": \"shaderc-elevation\"" json))
+          (true (search "\"character\": \"point\"" json))
+          (true (search "\"shaderc-year\"" json))
+          (true (search "// The x lane holds shaderc spacing" header))
+          (true (search "// Shaderc spacing is a difference-valued scalar" header))
+          (is eq nil (header-diagnostics
+                      (merge-pathnames "dimensional_step.hh" out-dir)))
+          (is equal nil (native-diagnostics out-dir "dimensional_step" "compute"))
+          (is eq nil (wgsl-program-diagnostics out-dir))
           (when (tool-available-p "spirv-val" "--version")
             (is eq nil (run-tool
                         (list "spirv-val" "--target-env" "vulkan1.0"
