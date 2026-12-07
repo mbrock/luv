@@ -1513,11 +1513,14 @@ bind COMPILED to it, and run BODY."
                                           :if-exists :supersede)
         (write-string
          "(define-quantity-kind :shaderc-rate :dimension ((:length 1) (:duration -1)))
+(define-quantity-kind :shaderc-wave-number :dimension ((:length -1)))
 (define-unit :shaderc-year :reference :second :magnitude 31557600
   :quantity-kind :duration)
 (define-quantity :shaderc-elevation :kind :length :character :point)
 (define-quantity :shaderc-spacing :kind :length)
 (define-quantity :shaderc-uplift :kind :shaderc-rate)
+(define-quantity :shaderc-wave-vector :kind :shaderc-wave-number
+  :components (:shaderc-wave-x :shaderc-wave-y))
 
 (define-shader-struct shaderc-budget
   (exported :float :quantity :shaderc-spacing :unit :metre)
@@ -1533,7 +1536,12 @@ bind COMPILED to it, and run BODY."
                            ((:x :quantity :shaderc-spacing :unit :metre)
                             (:y :quantity :duration :unit :shaderc-year)
                             (:z :quantity :shaderc-uplift
-                                :unit ((:metre 1) (:shaderc-year -1)))))))
+                                :unit ((:metre 1) (:shaderc-year -1)))))
+                          (wave :vec4
+                           :components
+                           ((:xy :quantity :shaderc-wave-vector
+                                 :unit ((:metre -1)))
+                            (:z :quantity :shaderc-elevation :unit :metre)))))
                  (heights :storage-buffer :binding 1 :element :float
                           :element-quantity :shaderc-elevation :element-unit :metre
                           :access :read-write)
@@ -1543,15 +1551,19 @@ bind COMPILED to it, and run BODY."
          (dx (swizzle grid :x))
          (dt (swizzle grid :y))
          (uplift (swizzle grid :z))
+         (k (swizzle wave :xy))
+         (base (swizzle wave :z))
          (h0 (buffer-element heights i))
          (rise (interpret (* dt uplift)
                           :quantity :shaderc-elevation :unit :metre
                           :character :difference))
-         (diag (sqrt (+ (* dx dx) (* dx dx)))))
+         (diag (sqrt (+ (* dx dx) (* dx dx))))
+         (phase (+ (* (swizzle k :x) dx) (* (swizzle k :y) dx))))
     (let-vars ((total (quantity 0.0 :quantity :shaderc-spacing :unit :metre)))
       (set-var total (+ total (interpret diag :quantity :shaderc-spacing
-                                              :unit :metre)))
-      (set-buffer-element heights i (+ h0 rise))
+                                              :unit :metre)
+                        (* (sin phase) dx)))
+      (set-buffer-element heights i (+ (max h0 base) rise))
       (set-buffer-element budgets i
                           (make-shaderc-budget :exported total :drained i)))))
 
@@ -1568,19 +1580,113 @@ bind COMPILED to it, and run BODY."
                      (merge-pathnames "dimensional_step.json" out-dir)))
               (header (uiop:read-file-string
                        (merge-pathnames "dimensional_step.hh" out-dir)))
-              (spv-path (merge-pathnames "dimensional_step.compute.spv" out-dir)))
+              (spv-path (merge-pathnames "dimensional_step.compute.spv" out-dir))
+              (probe-cc (merge-pathnames "dimensional_probe.cc" out-dir)))
           (true (search "\"components\"" json))
           (true (search "\"lanes\": \"x\"" json))
+          (true (search "\"lanes\": \"xy\"" json))
           (true (search "\"name\": \"shaderc-spacing\"" json))
           (true (search "\"name\": \"shaderc-elevation\"" json))
           (true (search "\"character\": \"point\"" json))
           (true (search "\"shaderc-year\"" json))
           (true (search "// The x lane holds shaderc spacing" header))
           (true (search "// Shaderc spacing is a difference-valued scalar" header))
+          (true (search "pack_grid (" header))
+          (true (search "set_grid (" header))
+          (true (search "pack_wave (" header))
+          (true (search "set_wave (" header))
+          (true (search "static constexpr ShadercBudget make (" header))
+          (true (search "UnitFactor<\"shaderc-year\", -1>" header))
+          (true (search "QuantityCharacter::point" header))
           (is eq nil (header-diagnostics
                       (merge-pathnames "dimensional_step.hh" out-dir)))
           (is equal nil (native-diagnostics out-dir "dimensional_step" "compute"))
           (is eq nil (wgsl-program-diagnostics out-dir))
+          (let ((compiler (let ((compiler (or (uiop:getenv "CXX") "c++")))
+                            (and (tool-available-p compiler "--version")
+                                 compiler))))
+            (when compiler
+              (with-open-file (stream probe-cc :direction :output
+                                               :if-exists :supersede)
+                (write-string
+                 "#include \"dimensional_step.hh\"
+#include <type_traits>
+
+struct Metres { float v; };
+struct Years { float v; };
+struct MetresPerYear { float v; };
+struct ElevationPoint { float v; };
+struct WaveVec2 { float x; float y; };
+
+namespace moppe::nhal {
+  template <>
+  struct ShaderQuantityCodec<UnitExpr<UnitFactor<\"metre\", 1>>,
+                             QuantityCharacter::difference, 1> {
+    static constexpr float encode (Metres m) { return m.v; }
+  };
+  template <>
+  struct ShaderQuantityCodec<UnitExpr<UnitFactor<\"shaderc-year\", 1>>,
+                             QuantityCharacter::difference, 1> {
+    static constexpr float encode (Years y) { return y.v; }
+  };
+  template <>
+  struct ShaderQuantityCodec<
+      UnitExpr<UnitFactor<\"metre\", 1>, UnitFactor<\"shaderc-year\", -1>>,
+      QuantityCharacter::difference, 1> {
+    static constexpr float encode (MetresPerYear r) { return r.v; }
+  };
+  template <>
+  struct ShaderQuantityCodec<UnitExpr<UnitFactor<\"metre\", 1>>,
+                             QuantityCharacter::point, 1> {
+    static constexpr float encode (ElevationPoint e) { return e.v; }
+  };
+  template <>
+  struct ShaderQuantityCodec<UnitExpr<UnitFactor<\"metre\", -1>>,
+                             QuantityCharacter::difference, 2> {
+    static constexpr std::array<float, 2> encode (WaveVec2 k) {
+      return { k.x, k.y };
+    }
+  };
+}
+
+using moppe::nhal::shaders::dimensional_step::Params;
+using moppe::nhal::shaders::dimensional_step::ShadercBudget;
+
+static_assert(std::is_trivially_copyable_v<Params>);
+static_assert(std::is_trivially_copyable_v<ShadercBudget>);
+
+constexpr auto packed_grid = Params::pack_grid(Metres{2.5f}, Years{100.0f}, MetresPerYear{0.01f});
+static_assert(packed_grid[0] == 2.5f && packed_grid[1] == 100.0f && packed_grid[2] == 0.01f && packed_grid[3] == 0.0f);
+
+constexpr auto packed_wave = Params::pack_wave(WaveVec2{0.25f, -0.5f}, ElevationPoint{12.0f}, 7.0f);
+static_assert(packed_wave[0] == 0.25f && packed_wave[1] == -0.5f && packed_wave[2] == 12.0f && packed_wave[3] == 7.0f);
+
+constexpr auto budget = ShadercBudget::make(Metres{3.0f}, 42u);
+static_assert(budget.exported == 3.0f && budget.drained == 42u);
+
+template <typename A, typename B, typename C>
+concept CanPackGrid = requires (A a, B b, C c) { Params::pack_grid(a, b, c); };
+template <typename K, typename E>
+concept CanPackWave = requires (K k, E e) { Params::pack_wave(k, e); };
+template <typename E>
+concept CanMakeBudget = requires (E e) { ShadercBudget::make(e, 1u); };
+
+static_assert(CanPackGrid<Metres, Years, MetresPerYear>);
+static_assert(!CanPackGrid<float, Years, MetresPerYear>);
+static_assert(!CanPackGrid<Years, Metres, MetresPerYear>);
+static_assert(CanPackWave<WaveVec2, ElevationPoint>);
+static_assert(!CanPackWave<WaveVec2, Metres>);
+static_assert(CanMakeBudget<Metres>);
+static_assert(!CanMakeBudget<ElevationPoint>);
+"
+                 stream))
+              (is eq nil
+                  (run-tool
+                   (list compiler "-std=c++20" "-Wall" "-Wextra" "-fsyntax-only"
+                         "-I" (uiop:native-namestring
+                               (merge-pathnames "hal/shaderc/fixtures/" *root*))
+                         "-I" (uiop:native-namestring out-dir)
+                         (uiop:native-namestring probe-cc))))))
           (when (tool-available-p "spirv-val" "--version")
             (is eq nil (run-tool
                         (list "spirv-val" "--target-env" "vulkan1.0"

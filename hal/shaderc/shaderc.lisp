@@ -47,7 +47,9 @@
     "volatile" "wchar_t" "while" "xor" "xor_eq"))
 
 (defparameter *nhal-type-names*
-  '("Program" "Resource" "ResourceKind" "StageMask")
+  '("Program" "Resource" "ResourceKind" "StageMask"
+    "FixedUnitName" "UnitFactor" "UnitExpr" "QuantityCharacter"
+    "ShaderQuantityCodec" "ShaderScalarFor" "ShaderVectorFor")
   "Names the generated header sees from moppe::nhal, which a uniform
 structure must not shadow.")
 
@@ -678,6 +680,227 @@ its place there too."
   (dolist (sentence (shader:shader-semantic-sentences origin))
     (format stream "    // ~A~%" sentence)))
 
+(defun cpp-unit-factor (factor)
+  (let ((name (string-downcase (symbol-name (car factor))))
+        (power (cdr factor)))
+    (if (integerp power)
+        (format nil "UnitFactor<\"~A\", ~D>" name power)
+        (format nil "UnitFactor<\"~A\", ~D, ~D>"
+                name (numerator power) (denominator power)))))
+
+(defun cpp-unit-expr (specification)
+  (let ((factors (math:unit-expression-factors
+                  (math:quantity-specification-unit specification))))
+    (format nil "UnitExpr<~{~A~^, ~}>"
+            (mapcar #'cpp-unit-factor factors))))
+
+(defun cpp-quantity-character (specification)
+  (format nil "QuantityCharacter::~A"
+          (string-downcase
+           (symbol-name (math:quantity-specification-character specification)))))
+
+(defun cpp-float-packable-type-p (type)
+  (let ((type (shader:find-shader-type type)))
+    (and (not (shader:shader-struct-type-p type))
+         (not (shader:shader-matrix-type-p type))
+         (eq :float (shader:shader-type-scalar-kind type)))))
+
+(defun layout-pack-entries (layout extent)
+  "Ordered list of (PARAM-NAME POSITIONS SPECIFICATION-OR-NIL OPTIONAL-P)
+covering lanes 0 below EXTENT."
+  (let ((projections (math:quantity-layout-projections layout))
+        (covered (make-array extent :initial-element nil))
+        (entries nil))
+    (loop for lane from 0 below extent
+          unless (aref covered lane)
+            do (let ((projection
+                       (find lane projections
+                             :key (lambda (p)
+                                    (apply #'min
+                                           (math:quantity-projection-positions
+                                            p))))))
+                 (if projection
+                     (let* ((positions
+                              (math:quantity-projection-positions projection))
+                            (param (coerce
+                                    (mapcar (lambda (pos) (char "xyzw" pos))
+                                            positions)
+                                    'string)))
+                       (dolist (pos positions)
+                         (setf (aref covered pos) t))
+                       (push (list param positions
+                                   (math:quantity-projection-specification
+                                    projection)
+                                   nil)
+                             entries))
+                     (progn
+                       (setf (aref covered lane) t)
+                       (push (list (string (char "xyzw" lane))
+                                   (list lane)
+                                   nil
+                                   nil)
+                             entries)))))
+    (let ((ordered (nreverse entries)))
+      (loop for entry in (reverse ordered)
+            while (null (third entry))
+            do (setf (fourth entry) t))
+      ordered)))
+
+(defun cpp-entry-parameter (entry)
+  (destructuring-bind (param positions specification optional-p) entry
+    (cond
+      ((null specification)
+       (if optional-p
+           (format nil "float ~A = 0.0f" param)
+           (format nil "float ~A" param)))
+      ((= (length positions) 1)
+       (format nil "const ShaderScalarFor<~A, ~A> auto& ~A"
+               (cpp-unit-expr specification)
+               (cpp-quantity-character specification)
+               param))
+      (t
+       (format nil "const ShaderVectorFor<~A, ~A, ~D> auto& ~A"
+               (cpp-unit-expr specification)
+               (cpp-quantity-character specification)
+               (length positions)
+               param)))))
+
+(defun write-cpp-pack-helpers (field-name type specification layout stream)
+  (when (and (or specification layout)
+             (cpp-float-packable-type-p type))
+    (let* ((type (shader:find-shader-type type))
+           (extent (shader:shader-type-component-count type))
+           (return-type (cpp-field-type type)))
+      (cond
+        (layout
+         (let* ((entries (layout-pack-entries layout extent))
+                (params (mapcar #'cpp-entry-parameter entries))
+                (args (mapcar #'first entries))
+                (simple-p (every (lambda (entry) (= 1 (length (second entry))))
+                                 entries)))
+           (format stream "    static constexpr ~A pack_~A (~{~A~^, ~}) {~%"
+                   return-type field-name params)
+           (if simple-p
+               (progn
+                 (format stream "      return {~%")
+                 (dolist (entry entries)
+                   (destructuring-bind (param positions spec optional-p) entry
+                     (declare (ignore positions optional-p))
+                     (if spec
+                         (format stream
+                                 "        encode_shader_scalar<~A, ~A>(~A),~%"
+                                 (cpp-unit-expr spec)
+                                 (cpp-quantity-character spec)
+                                 param)
+                         (format stream "        ~A,~%" param))))
+                 (format stream "      };~%"))
+               (progn
+                 (format stream "      ~A packed {};~%" return-type)
+                 (dolist (entry entries)
+                   (destructuring-bind (param positions spec optional-p) entry
+                     (declare (ignore optional-p))
+                     (cond
+                       ((null spec)
+                        (format stream "      packed[~D] = ~A;~%"
+                                (first positions) param))
+                       ((= (length positions) 1)
+                        (format stream
+                                "      packed[~D] = encode_shader_scalar<~A, ~A>(~A);~%"
+                                (first positions)
+                                (cpp-unit-expr spec)
+                                (cpp-quantity-character spec)
+                                param))
+                       (t
+                        (format stream
+                                "      const auto ~A_packed = encode_shader_vector<~A, ~A, ~D>(~A);~%"
+                                param
+                                (cpp-unit-expr spec)
+                                (cpp-quantity-character spec)
+                                (length positions)
+                                param)
+                        (loop for pos in positions
+                              for index from 0
+                              do (format stream "      packed[~D] = ~A_packed[~D];~%"
+                                         pos param index))))))
+                 (format stream "      return packed;~%")))
+           (format stream "    }~%")
+           (format stream "    constexpr void set_~A (~{~A~^, ~}) {~%"
+                   field-name params)
+           (format stream "      this->~A = pack_~A(~{~A~^, ~});~%"
+                   field-name field-name args)
+           (format stream "    }~%")))
+        ((= extent 1)
+         (let ((unit (cpp-unit-expr specification))
+               (character (cpp-quantity-character specification)))
+           (format stream
+                   "    static constexpr float pack_~A (const ShaderScalarFor<~A, ~A> auto& value) {~%"
+                   field-name unit character)
+           (format stream "      return encode_shader_scalar<~A, ~A>(value);~%"
+                   unit character)
+           (format stream "    }~%")
+           (format stream
+                   "    constexpr void set_~A (const ShaderScalarFor<~A, ~A> auto& value) {~%"
+                   field-name unit character)
+           (format stream "      this->~A = pack_~A(value);~%"
+                   field-name field-name)
+           (format stream "    }~%")))
+        (t
+         (let ((unit (cpp-unit-expr specification))
+               (character (cpp-quantity-character specification)))
+           (format stream
+                   "    static constexpr ~A pack_~A (const ShaderVectorFor<~A, ~A, ~D> auto& value) {~%"
+                   return-type field-name unit character extent)
+           (format stream
+                   "      return encode_shader_vector<~A, ~A, ~D>(value);~%"
+                   unit character extent)
+           (format stream "    }~%")
+           (format stream
+                   "    constexpr void set_~A (const ShaderVectorFor<~A, ~A, ~D> auto& value) {~%"
+                   field-name unit character extent)
+           (format stream "      this->~A = pack_~A(value);~%"
+                   field-name field-name)
+           (format stream "    }~%")))))))
+
+(defun write-struct-make-helper (struct type stream)
+  (let ((fields (shader:shader-struct-type-fields struct)))
+    (when (some (lambda (field)
+                  (and (or (shader:shader-struct-field-quantity-specification field)
+                           (shader:shader-struct-field-quantity-layout field))
+                       (cpp-float-packable-type-p
+                        (shader:shader-struct-field-type field))))
+                fields)
+      (let ((params nil)
+            (inits nil))
+        (dolist (field fields)
+          (let* ((name (snake-identifier (shader:shader-object-name field)))
+                 (ftype (shader:find-shader-type
+                         (shader:shader-struct-field-type field)))
+                 (spec (shader:shader-struct-field-quantity-specification field))
+                 (extent (shader:shader-type-component-count ftype)))
+            (cond
+              ((and spec (cpp-float-packable-type-p ftype) (= extent 1))
+               (push (format nil "const ShaderScalarFor<~A, ~A> auto& ~A"
+                             (cpp-unit-expr spec)
+                             (cpp-quantity-character spec)
+                             name)
+                     params)
+               (push (format nil "pack_~A(~A)" name name) inits))
+              ((and spec (cpp-float-packable-type-p ftype))
+               (push (format nil "const ShaderVectorFor<~A, ~A, ~D> auto& ~A"
+                             (cpp-unit-expr spec)
+                             (cpp-quantity-character spec)
+                             extent name)
+                     params)
+               (push (format nil "pack_~A(~A)" name name) inits))
+              (t
+               (push (format nil "const ~A& ~A" (cpp-field-type ftype) name)
+                     params)
+               (push name inits)))))
+        (format stream "    static constexpr ~A make (~{~A~^, ~}) {~%"
+                type (nreverse params))
+        (format stream "      return {~{~A~^, ~}};~%" (nreverse inits))
+        (format stream "    }~%")))))
+
 (defun write-struct-header (struct stream)
   "STRUCT as a C++ structure whose size and every offset are asserted to
 be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
@@ -688,6 +911,14 @@ be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
       (format stream "    ~A ~A;~%"
               (cpp-field-type (shader:shader-struct-field-type field))
               (snake-identifier (shader:shader-object-name field))))
+    (dolist (field (shader:shader-struct-type-fields struct))
+      (write-cpp-pack-helpers
+       (snake-identifier (shader:shader-object-name field))
+       (shader:shader-struct-field-type field)
+       (shader:shader-struct-field-quantity-specification field)
+       (shader:shader-struct-field-quantity-layout field)
+       stream))
+    (write-struct-make-helper struct type stream)
     (format stream "  };~%  static_assert(sizeof(~A) == ~D);~%"
             type (shader:shader-struct-type-size struct))
     (dolist (field (shader:shader-struct-type-fields struct))
@@ -751,6 +982,13 @@ be the shaders' (see SHADER:DEFINE-SHADER-STRUCT).  #V16OXI"
                             (shader:shader-declaration-type member))
                            4)
                     (snake-identifier (shader:shader-object-name member))))
+          (dolist (member (shader:shader-uniform-block-members declaration))
+            (write-cpp-pack-helpers
+             (snake-identifier (shader:shader-object-name member))
+             (shader:shader-declaration-type member)
+             (shader:shader-declaration-quantity-specification member)
+             (shader:shader-declaration-quantity-layout member)
+             stream))
           (format stream "  };~%  static_assert(sizeof(~A) == ~D);~%~%"
                   type (shader:shader-uniform-block-byte-size declaration))))
       (if resources

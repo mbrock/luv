@@ -4,8 +4,12 @@
 #ifndef MOPPE_NHAL_REFLECTION_HH
 #define MOPPE_NHAL_REFLECTION_HH
 
+#include <array>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace moppe::nhal {
   enum class ResourceKind : std::uint8_t {
@@ -79,6 +83,69 @@ namespace moppe::nhal {
   constexpr bool is_sampler (ResourceKind kind) {
     return kind == ResourceKind::sampler
       || kind == ResourceKind::comparison_sampler;
+  }
+
+  // Compile-time unit and affine-character tags emitted by luv-shaderc for
+  // annotated shader uniforms and storage structures. Kept free of any unit
+  // library; host code specializes ShaderQuantityCodec to pack typed values
+  // into GPU lanes.
+  template <std::size_t N>
+  struct FixedUnitName {
+    char value[N];
+
+    constexpr FixedUnitName (const char (&s)[N]) noexcept {
+      for (std::size_t i = 0; i < N; ++i) value[i] = s[i];
+    }
+
+    constexpr std::string_view view () const noexcept {
+      return { value, N - 1 };
+    }
+  };
+
+  template <FixedUnitName Name, int Num, int Den = 1>
+  struct UnitFactor {
+    static constexpr auto name = Name;
+    static constexpr int numerator = Num;
+    static constexpr int denominator = Den;
+  };
+
+  template <typename... Factors>
+  struct UnitExpr {};
+
+  enum class QuantityCharacter : std::uint8_t {
+    difference,
+    absolute,
+    point,
+  };
+
+  template <typename UnitExprT, QuantityCharacter Character,
+            std::size_t Lanes = 1>
+  struct ShaderQuantityCodec;
+
+  template <typename Value, typename UnitExprT, QuantityCharacter Character>
+  concept ShaderScalarFor = requires (const Value& v) {
+    { ShaderQuantityCodec<UnitExprT, Character, 1>::encode(v) }
+      -> std::convertible_to<float>;
+  };
+
+  template <typename Value, typename UnitExprT, QuantityCharacter Character,
+            std::size_t Lanes>
+  concept ShaderVectorFor = requires (const Value& v) {
+    { ShaderQuantityCodec<UnitExprT, Character, Lanes>::encode(v) }
+      -> std::convertible_to<std::array<float, Lanes>>;
+  };
+
+  template <typename UnitExprT, QuantityCharacter Character,
+            ShaderScalarFor<UnitExprT, Character> Value>
+  constexpr float encode_shader_scalar (const Value& v) {
+    return static_cast<float>(
+      ShaderQuantityCodec<UnitExprT, Character, 1>::encode(v));
+  }
+
+  template <typename UnitExprT, QuantityCharacter Character, std::size_t Lanes,
+            ShaderVectorFor<UnitExprT, Character, Lanes> Value>
+  constexpr std::array<float, Lanes> encode_shader_vector (const Value& v) {
+    return ShaderQuantityCodec<UnitExprT, Character, Lanes>::encode(v);
   }
 }
 
