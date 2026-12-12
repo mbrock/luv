@@ -227,7 +227,7 @@ immediate. Never claim an error succeeded. Keep replies short.")
     (list :model (ecase (inhabitant-kind inhabitant)
                    (:cat "gpt-6-luna")
                    (:fantus "gpt-6.2-sol")
-                   (:gnome "gpt-6.2-astra"))
+                   (:gnome "gpt-6.3-astra"))
           :reasoning-effort (if cat-p "low" "high")
           :service-tier (unless cat-p "fast")
           :commands (append *inhabitant-tools*
