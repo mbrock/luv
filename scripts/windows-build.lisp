@@ -41,5 +41,12 @@
 (push (windows-build-directory "LUV_WINDOWS_DLLS")
       cffi:*foreign-library-directories*)
 
+;; The pinned CL+SSL Windows search stops at OpenSSL 3. Keep basename
+;; specs so Deploy can reopen the bundled pair after relocation.
+(asdf:load-system "cl+ssl/config")
+(when (probe-file (merge-pathnames "libcrypto-4-x64.dll" (windows-build-directory "LUV_WINDOWS_DLLS")))
+  (cl+ssl/config:define-libcrypto-path "libcrypto-4-x64.dll")
+  (cl+ssl/config:define-libssl-path "libssl-4-x64.dll"))
+
 (load (merge-pathnames "scripts/windows-image.lisp"
                        (windows-build-directory "LUV_WINDOWS_ROOT")))
