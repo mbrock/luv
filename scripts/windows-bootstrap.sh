@@ -9,7 +9,8 @@ if [[ ${MSYSTEM:-} != UCRT64 || ${MINGW_PREFIX:-} != /ucrt64 ]]; then
   exit 1
 fi
 
-packages=(sbcl sdl3 sdl3-image sdl3-ttf harfbuzz ffmpeg libffi openssl
+# FFmpeg 9.1-2 imports libcurl-4.dll from avformat but omits curl from its dependencies.
+packages=(sbcl sdl3 sdl3-image sdl3-ttf harfbuzz ffmpeg curl libffi openssl
           vulkan-headers vulkan-loader gcc binutils pkgconf)
 case ${1:-} in
   '') ;;
