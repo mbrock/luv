@@ -140,17 +140,21 @@ vocabulary size of the welcome it sends or receives."
      (coerce ,writer 'octets)))
 
 (defun write-octet-vector (writer octets)
-  (loop for octet across octets do (vector-push-extend octet writer)))
+  (let* ((start (length writer)) (end (+ start (length octets))))
+    (when (> end (array-total-size writer))
+      (adjust-array writer (max end (* 2 (array-total-size writer)))))
+    (setf (fill-pointer writer) end)
+    (replace writer octets :start1 start)))
 
 (defun write-unsigned (writer octets value)
-  (unless (typep value `(integer 0 (,(ash 1 (* 8 octets)))))
+  (unless (and (integerp value) (not (minusp value)) (<= (integer-length value) (* 8 octets)))
     (refuse "~S is not an unsigned ~D-bit integer" value (* 8 octets)))
   (loop for shift from (* 8 (1- octets)) downto 0 by 8
         do (vector-push-extend (ldb (byte 8 shift) value) writer)))
 
 (defun write-signed (writer octets value)
   (let ((bits (* 8 octets)))
-    (unless (typep value `(signed-byte ,bits))
+    (unless (and (integerp value) (< (integer-length value) bits))
       (refuse "~S is not a signed ~D-bit integer" value bits))
     (write-unsigned writer octets (ldb (byte bits 0) value))))
 

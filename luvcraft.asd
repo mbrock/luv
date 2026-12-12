@@ -192,6 +192,7 @@
                (:file "luvcraft/luft/sky")
                (:file "luvcraft/luft/instruments")
                (:file "luvcraft/luft/animals")
+               (:file "luvcraft/luft/fountains")
                (:file "luvcraft/luft/balls")
                (:file "luvcraft/luft/ball-drawing")
                (:file "luvcraft/luft/creature-drawing")

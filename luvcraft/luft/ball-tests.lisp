@@ -115,7 +115,7 @@
     (luv:handle-canvas-event viewer nil key)
     (true (not (host:player-ball-in-hand-p (host:viewer-local-player viewer))))))
 
-(define-test saved-springs-emit-original-bodies-only-in-resident-terrain
+(define-test fountains-draw-from-resident-blocks-without-physics-or-snapshots
   (let* ((world (luvcraft:make-empty-little-block-world :seed 7 :relief :meadow :chunk-height 16))
          (overlay (luvcraft:little-world-source-edits (luvcraft:block-world-source world))))
     (luvcraft::record-block-edit overlay luvcraft::*fountain-block* 8 14 8)
@@ -129,23 +129,20 @@
                                   :hotbar (list (game:block-placement luvcraft::*stone-block*)))))
       (setf (gethash key (luft.terrain:streaming-scene-store scene)) chunk)
       (luft.terrain::rebuild-authored-world-resident-values scene (list key))
-      (dotimes (i 6) (render:advance-viewer-game viewer luvcraft::*physics-step-seconds*))
-      (let ((physics (host::world-physics (host:viewer-world viewer))))
-        ;; Same rate and kinds as old Luvcraft, even without taking out B.
-        (is = 13 (luvcraft::physics-world-body-count physics))
-        (is = 2 (length (host::world-springs (host:viewer-world viewer))))
+      (setf (render:camera-position (render:viewer-camera viewer))
+            (luv.arithmetic.lisp.vec3:make-vec3 1032.5 1032.5 17.0))
+      (dotimes (i 6) (render:advance-viewer-game viewer 1/60))
+      (let* ((game (host:viewer-world viewer)) (flows (host::fountain-figures viewer)))
+        (is eq nil (host::world-physics game))
+        (is eq nil (host::ball-entity-states game))
+        (is = 7 (count 0.0 flows :key (lambda (flow) (fourth (third flow)))))
+        (is = 5 (count 1.0 flows :key (lambda (flow) (fourth (third flow)))))
         (remhash key (luft.terrain:streaming-scene-store scene))
-        (dotimes (i 6) (render:advance-viewer-game viewer luvcraft::*physics-step-seconds*))
-        (is = 13 (luvcraft::physics-world-body-count physics))
-        (is = 6 (luvcraft::luvcraft-spring-count
-                 (find :lava-spring (host::world-springs (host:viewer-world viewer)) :key #'luvcraft::luvcraft-spring-kind)))
-        ;; Removing an authored source retires it; rediscovery preserves the
-        ;; other source's deterministic throw sequence rather than restarting it.
+        (is eq nil (host::fountain-figures viewer))
+        (setf (gethash key (luft.terrain:streaming-scene-store scene)) chunk)
         (luvcraft::record-block-edit overlay nil 8 14 8)
-        (setf (host::world-springs-initialized-p (host:viewer-world viewer)) nil)
-        (host::initialize-world-springs (host:viewer-world viewer))
-        (is = 1 (length (host::world-springs (host:viewer-world viewer))))
-        (is = 6 (luvcraft::luvcraft-spring-count (first (host::world-springs (host:viewer-world viewer)))))))))
+        (setf (host::world-springs-initialized-p game) nil)
+        (is = 5 (length (host::fountain-figures viewer)))))))
 
 (define-test ball-culling-and-lod-bucket-visible-spheres
   (let* ((scene (ball-test-scene))

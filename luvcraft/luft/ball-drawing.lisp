@@ -4,11 +4,13 @@
 ;;; triangles write depth; the original ball's procedural paint is reused.
 (defclass ball-figure-drawing (render::figure-drawing)
   ((sphere-program :accessor ball-sphere-program)
+   (fountain-program :accessor fountain-program)
    (particle-program :accessor particle-program)
    (shadow-program :accessor ball-shadow-program)))
 
 (defclass ball-figure-binding (render::figure-binding)
   ((sphere-binding :accessor ball-sphere-binding)
+   (fountain-binding :accessor fountain-binding)
    (particle-binding :accessor particle-binding)
    (shadow-binding :accessor ball-shadow-binding)
    (sphere-buffer :initform nil :accessor ball-sphere-buffer)))
@@ -28,6 +30,16 @@
               :sample-count samples
               :depth-stencil '(:format :depth32-float :depth-write-enabled t
                                :depth-compare :greater)))
+            (fountain-program drawing)
+            (render::own-gpu-object
+             drawing
+             (render:make-drawing-program
+              device :label "Luvcraft fountain streams and sparks"
+              :vertex (luft.render.shaders::fountain-vertex-specification)
+              :fragment (luft.render.shaders::fountain-fragment-specification)
+              :targets (mapcar (lambda (format) `(:format ,format)) formats)
+              :sample-count samples
+              :depth-stencil '(:format :depth32-float :depth-write-enabled t :depth-compare :greater)))
             (particle-program drawing)
             (render::own-gpu-object
              drawing
@@ -63,6 +75,11 @@
              binding (render:make-program-binding
                       (ball-sphere-program drawing) device :camera-state camera
                       :figure-instances (render::figure-binding-buffer binding)))
+            (fountain-binding binding)
+            (render::own-gpu-object
+             binding (render:make-program-binding
+                      (fountain-program drawing) device :camera-state camera
+                      :figure-instances (render::figure-binding-buffer binding)))
             (particle-binding binding)
             (render::own-gpu-object
              binding (render:make-program-binding
@@ -84,15 +101,18 @@
        (ecase kind (0 (render::scene-drawing-program drawing))
                    (1 (render::figure-box-program drawing))
                    ((2 6 7) (ball-sphere-program drawing))
+                   (8 (fountain-program drawing))
                    (3 (particle-program drawing)))
        pass
        (ecase kind (0 (render::figure-binding-program-binding binding))
                    (1 (render::figure-binding-box-binding binding))
                    ((2 6 7) (ball-sphere-binding binding))
+                   (8 (fountain-binding binding))
                    (3 (particle-binding binding)))
        (luv:make-gpu-draw-command
         :vertex-count (ecase kind
                         (0 6)
+                        (8 +fountain-vertices+)
                         ((1 3) 36)
                         (2 (* 6 +ball-hero-segments+ +ball-hero-rings+))
                         (6 (* 6 +ball-medium-segments+ +ball-medium-rings+))
@@ -152,7 +172,8 @@
                (pattern-output :float :location 3 :interpolation :flat)
                (current-output :vec4 :location 4)
                (previous-output :vec4 :location 5)
-               (body-light-output :vec4 :location 6 :interpolation :flat))
+               (body-light-output :vec4 :location 6 :interpolation :flat)
+               (eye-output :vec3 :location 7))
      :resources ((camera-state :uniform-block :binding 0 :members #.*scene-uniform-members*)
                  (figure-instances :storage-buffer :binding 1 :element :vec4)))
   (let* ((base (* instance-index (uint 6)))
@@ -179,6 +200,7 @@
                       (+ (swizzle current :y) (* (swizzle jitter :y) (swizzle current :w)))
                       (swizzle current :z) (swizzle current :w)))
     (set-output normal-output normal)
+    (set-output eye-output (- (swizzle (representation camera-position) :xyz) (representation world)))
     (set-output spin-output spin)
     (set-output tint-output tint)
     (set-output pattern-output (swizzle shape :x))
@@ -193,7 +215,8 @@
               (tint :vec4 :location 2 :interpolation :flat)
               (pattern :float :location 3 :interpolation :flat)
               (current :vec4 :location 4) (previous :vec4 :location 5)
-              (body-light :vec4 :location 6 :interpolation :flat))
+              (body-light :vec4 :location 6 :interpolation :flat)
+              (eye :vec3 :location 7))
      :outputs ((color-output :vec4 :location 0) (motion-output :vec2 :location 1))
      :resources ((camera-state :uniform-block :binding 0 :members #.*scene-uniform-members*)))
   (let* ((normal (normalize normal-input))
@@ -206,6 +229,14 @@
                              (if (< pattern 3.5) (luvcraft.shaders::physics-sphere-beach-color local)
                                  (luvcraft.shaders::physics-sphere-smiley-color base local))))))
          (sun (representation (swizzle sun-vector :xyz)))
+         (view (normalize eye))
+         (rim (- 1.0 (max 0.0 (dot normal view))))
+         (glint (dot normal (normalize (+ view sun))))
+         (sky (swizzle body-light :w))
+         (reflection (+ (* (vec3 0.48 0.83 1.0) (* rim rim) 0.16)
+                        (* (representation (swizzle sun-color-vector :xyz))
+                           (+ (* 0.14 (smoothstep 0.87 1.0 glint))
+                              (* 1.2 (smoothstep 0.975 0.998 glint))))))
          (direct (* (smoothstep 0.90 1.0 (swizzle body-light :w))
                     (max 0.0 (/ (+ (dot normal sun) 0.30) 1.30))))
          (upness (swizzle normal :z))
@@ -217,5 +248,6 @@
     (set-output color-output
                 (vec4 (+ (* albedo (+ (* light (swizzle body-light :w) (swizzle body-light :w))
                                      (* voxel-light-gain (swizzle body-light :xyz) (swizzle body-light :xyz))))
-                         (* albedo (swizzle tint :w))) 1.0))
+                         (* albedo (swizzle tint :w))
+                         (* reflection sky)) 1.0))
     (set-output motion-output (mesh-temporal-motion previous current))))

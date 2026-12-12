@@ -63,30 +63,6 @@
             (luvcraft::make-physics-world
              :terrain (make-instance 'ball-terrain :scene (world-scene world))))))
 
-(defun initialize-world-springs (world)
-  (unless (world-springs-initialized-p world)
-    (let ((springs (luvcraft::world-spring-coordinates (world-block-world world))))
-      (dolist (spring springs)
-        (let ((old (find-if
-                    (lambda (old)
-                      (and (= (luvcraft::luvcraft-spring-x old) (luvcraft::luvcraft-spring-x spring))
-                           (= (luvcraft::luvcraft-spring-y old) (luvcraft::luvcraft-spring-y spring))
-                           (= (luvcraft::luvcraft-spring-z old) (luvcraft::luvcraft-spring-z spring))
-                           (eq (luvcraft::luvcraft-spring-kind old) (luvcraft::luvcraft-spring-kind spring))))
-                    (world-springs world))))
-          (when old
-            (setf (luvcraft::luvcraft-spring-count spring) (luvcraft::luvcraft-spring-count old)))))
-      (setf (world-springs world) springs
-            (world-springs-initialized-p world) t))))
-
-(defmethod luvcraft::spring-block-at ((world luvcraft-world) x y z)
-  ;; Query published terrain, not the old world's generated/cached chunks.
-  (let* ((scene (world-scene world))
-         (site (game:luvcraft-cell-site (world-source world) x y z)))
-    (when (and site (cell-resident-p world (luft:site-x site) (luft:site-y site)))
-      (let ((placement (terrain:scene-material-placement-at scene site)))
-        (values (and placement (game::luvcraft-block-for-placement placement)) :resident)))))
-
 (defun post-world-physics-boxes (world physics)
   (luvcraft::clear-physics-boxes physics)
   (dolist (player (world-players world))
@@ -119,9 +95,6 @@
                                   :vz (vec3:vec3-z v) :owner animal))))
 
 (defun advance-world-balls (world seconds)
-  (when (world-block-world world)
-    (initialize-world-springs world)
-    (when (world-springs world) (ensure-world-physics world)))
   (when (world-physics world)
     (let ((physics (world-physics world)))
       (incf (world-physics-clock world) seconds)
@@ -129,8 +102,6 @@
             while (>= (world-physics-clock world) luvcraft::*physics-step-seconds*)
             do (decf (world-physics-clock world) luvcraft::*physics-step-seconds*)
                (post-world-physics-boxes world physics)
-               (dolist (spring (world-springs world))
-                 (luvcraft::spray-luvcraft-spring spring world physics))
                (luvcraft::step-physics-world physics)
                (luvcraft::handle-luvcraft-physics-events nil physics))
       (when (>= (world-physics-clock world) luvcraft::*physics-step-seconds*)
@@ -174,8 +145,8 @@
                               (luv:canvas-pointer-event-button event))
       (call-next-method)))
 
-(defconstant +ball-hero-segments+ 16)
-(defconstant +ball-hero-rings+ 10)
+(defconstant +ball-hero-segments+ 32)
+(defconstant +ball-hero-rings+ 20)
 (defconstant +ball-medium-segments+ 10)
 (defconstant +ball-medium-rings+ 6)
 (defconstant +ball-compact-segments+ 6)
@@ -231,7 +202,7 @@
       (when (or in-frustum close-shadow)
         (let* ((dist (sqrt dist2))
                (ang (/ radius (max dist 0.5))))
-          (cond ((>= ang 0.020) :hero)
+          (cond ((>= ang 0.040) :hero)
                 ((>= ang 0.008) :medium)
                 (in-frustum :compact)
                 (t nil)))))))

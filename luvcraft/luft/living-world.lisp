@@ -1,5 +1,5 @@
 ;;;; Share the living world (#EA88ON, #U4TBMP): the host owns the turtles,
-;;;; balls, springs, and sky clock (#8EZK9F), and guests draw them.
+;;;; balls and sky clock (#8EZK9F). Each view draws springs from that clock.
 ;;;;
 ;;;; A host's session sends an ENTITY-SNAPSHOT-MESSAGE about 25 times a
 ;;;; second, stamped with the simulation tick: every turtle, every ball, and

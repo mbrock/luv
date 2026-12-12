@@ -223,7 +223,7 @@ actors, such as companions, edit through it when one is open.")
    (animals-initialized-p :initform nil :accessor world-animals-initialized-p)
    (agents :initform nil :accessor world-agents)
    (agents-initialized-p :initform nil :accessor world-agents-initialized-p)
-   ;; Balls, and the springs that throw them.
+   ;; Physical balls and the view's cache of authored spring locations.
    (physics :initform nil :accessor world-physics)
    (physics-clock :initform 0d0 :accessor world-physics-clock)
    (springs :initform nil :accessor world-springs)
@@ -325,7 +325,7 @@ and flies by it, and its rider intent reins whatever it rides by the same axes."
 
 (defun advance-world-populations (world seconds)
   "Advance everything living in WORLD but its characters' simulation: turtles,
-balls and springs, then companions.  A game host steps the simulation itself,
+balls, then companions.  A game host steps the simulation itself,
 under its own residency and focus rules, before this."
   ;; Events a view sequenced, or a peer's, reach Luvcraft's overlay first.
   (sync-world-authored-blocks world)
@@ -377,8 +377,12 @@ as by STEER-LUVCRAFT-PLAYER with a tape's or a bot's next frame."
     (loop for index from (- from (terrain:world-journal-watermark journal))
             below (length events)
           for event = (aref events index)
-          do (apply #'luvcraft::record-block-edit overlay
-                    (values (game::journal-value-block (terrain:world-event-after event)))
+          for block = (game::journal-value-block (terrain:world-event-after event))
+          do (when (or (typep block 'luvcraft::spring-block-kind)
+                       (typep (game::journal-value-block (terrain:world-event-before event))
+                              'luvcraft::spring-block-kind))
+               (setf (world-springs-initialized-p world) nil))
+             (apply #'luvcraft::record-block-edit overlay block
                     (game:site-luvcraft-cell source (terrain:world-event-site event))))
     (setf (world-authored-sequence world) (terrain:world-journal-head journal))))
 
@@ -448,8 +452,7 @@ conserve stock too."
         (luvcraft::wake-physics-bodies-near
          (world-physics world) (- (luft:site-x cell) 1024) (luft:site-z cell)
          (- (luft:site-y cell) 1024) 2.0))
-      ;; Discover springs from the accepted edit next tick, retaining
-      ;; unchanged throw counts.
+      ;; Rediscover springs on the next draw.
       (sync-world-authored-blocks world)
       (setf (world-springs-initialized-p world) nil)
       (when edit
