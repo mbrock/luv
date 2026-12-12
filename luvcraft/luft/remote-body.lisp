@@ -10,7 +10,8 @@
 ;;; The avatar wears the companion body protocol, but no provider, motor, or
 ;;; dialogue: only its body overlay is ever added to a view.
 (defclass remote-avatar (luvcraft.agent:embodied-agent)
-  ((rest-pose :initform nil :accessor luvcraft.agent::companion-rest-pose
+  ((coat :initform nil :accessor avatar-coat)
+   (rest-pose :initform nil :accessor luvcraft.agent::companion-rest-pose
               :documentation "NIL to stand at rest, :SIT astride a turtle.")
    (carry :initform 0.0 :accessor luvcraft.agent::companion-carry-weight
           :documentation "How far its arm carries the block in hand before it."))
@@ -113,7 +114,8 @@ avatar's walk covers its stride, so the feet plant where they land."
 gait, or sitting on the turtle it rides."
   (multiple-value-bind (position facing walking-p)
       (remote-body-placement world player shown)
-    (setf (luvcraft.agent::companion-rest-pose avatar)
+    (setf (avatar-coat avatar) (second (player-appearance player))
+          (luvcraft.agent::companion-rest-pose avatar)
           (and (remote-ridden-turtle world player) :sit)
           (luvcraft.agent::embodied-agent-position avatar) position
           (luvcraft.agent::embodied-agent-facing-yaw avatar) facing
@@ -207,7 +209,7 @@ Their bodies are skinned meshes, drawn by their own overlays."
 (defparameter *nameplate-ground* '(0.015 0.015 0.02 0.5)
   "The plate behind the name, premultiplied.")
 
-(defun nameplate-records (cache atlas name center right up em)
+(defun nameplate-records (cache atlas name center right up em &optional (ink *nameplate-ink*))
   "Panel and glyph records for NAME centred on CENTER, written along RIGHT
 and UP at EM cells to the em, addressing ATLAS, which holds its glyphs."
   (let* ((loader (luv.slug:slug-font-loader *nameplate-font-pathname*))
@@ -259,11 +261,11 @@ and UP at EM cells to the em, addressing ATLAS, which holds its glyphs."
                (luv.slug:slug-serialized-outline-horizontal-band-count serialized)
                (luv.slug:slug-serialized-outline-vertical-band-count serialized)
                (first location) (second location) min-x min-y max-x max-y
-               (first *nameplate-ink*) (second *nameplate-ink*) (third *nameplate-ink*))))
+               (first ink) (second ink) (third ink))))
           (values panels records))))))
 
 (defun nameplate-placements (viewer)
-  "(NAME CENTER RIGHT UP EM) for each remote player VIEWER draws."
+  "(NAME CENTER RIGHT UP EM INK) for each remote player VIEWER draws."
   (let ((eye (render:camera-position (render:viewer-camera viewer)))
         (head (luvcraft.agent::companion-body-height :avatar))
         (stature (luvcraft.agent::companion-stature :avatar)))
@@ -287,24 +289,25 @@ and UP at EM cells to the em, addressing ATLAS, which holds its glyphs."
                             (vec3:make-vec3 (svref p 0) (svref p 1)
                                             (+ (svref p 2) (* head stature) *nameplate-lift*
                                                (* 0.62 em)))
-                            right (vec3:make-vec3 0 0 1) em)))))
+                            right (vec3:make-vec3 0 0 1) em
+                            (third (player-appearance player)))))))
 
 (defun nameplate-key (placements)
   "PLACEMENTS rounded to what a reader would notice: a centimetre, a degree."
   (mapcar (lambda (placement)
-            (destructuring-bind (name center right up em) placement
+            (destructuring-bind (name center right up em &optional ink) placement
               (declare (ignore up))
               (list name (round (vec3:vec3-x center) 0.01) (round (vec3:vec3-y center) 0.01)
                     (round (vec3:vec3-z center) 0.01)
                     (round (atan (vec3:vec3-y right) (vec3:vec3-x right)) 0.017)
-                    (round em 0.01))))
+                    (round em 0.01) ink)))
           placements))
 
 (defmethod render::viewer-world-text-batches ((viewer luvcraft-viewer))
   (let ((state (find-if (lambda (overlay) (typep overlay 'remote-presences))
                         (render:viewer-overlays viewer))))
     (when state
-      (let* ((placements (nameplate-placements viewer))
+      (let* ((placements (append (nameplate-placements viewer) (mark-placements viewer)))
              (key (nameplate-key placements)))
         (unless (equal key (presences-key state))
           (let ((old (presences-batch state))
@@ -318,6 +321,7 @@ and UP at EM cells to the em, addressing ATLAS, which holds its glyphs."
                     (panels (make-array 0 :element-type 'single-float :adjustable t :fill-pointer 0))
                     (glyphs (make-array 0 :element-type 'single-float :adjustable t :fill-pointer 0))
                     (atlas nil))
+                (push-planned-blocks (viewer-world viewer) panels)
                 ;; One batch shares one atlas: lay every name out against it.
                 (let ((all (luv.slug:make-slug-glyph-placements
                             (luv.slug:cached-slug-shaped-text

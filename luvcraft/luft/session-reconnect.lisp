@@ -122,6 +122,7 @@ dial a lost host again.")
                                  (car guest))))
            (push (cons peer player) (session-guests session))
            (welcome-companions session peer)
+           (welcome-presences session peer)
            (session-log session "~A (~A) resumed at sequence ~D, ~D event~:P behind."
                         name identity from (length events))
            player))))))
@@ -237,6 +238,7 @@ dial a lost host again.")
        (take-entity-snapshot world (wire:welcome-message-entities message))
        ;; This player's record is its own, kept here; the host hears it again.
        (send-player-record session :force t)
+       (send-local-presence session)
        (session-log session "Resumed at sequence ~D." (session-applied session))))))
 
 (defun abandon-reconnection (session)

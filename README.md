@@ -64,6 +64,26 @@ The player button (`F2`) switches between two local players. Each remembers
 its kit, full hotbar, and inventory mode in `luvcraft/inventory-players.sexp`
 under the same data directory as the saved worlds.
 
+### Play together
+
+In a running Luvcraft world press `M-x` (Meta-X) and choose **Open to Friends**.
+Choose **Stop Hosting** to return to solo play in the same window. Use a
+trusted LAN or tailnet: anyone who can reach the host can join and build.
+Both sides need the same wire protocol (version 3). Join from the lobby or
+run `./sly play luvcraft --join HOST --player-id bea --name Bea` on the other
+machine. Choose a distinct, stable ID to get your inventory back next time.
+
+Use `M-x` for **Avatar Color** and **Visit Friend**. Aim at a block and
+choose **Share Waypoint** to name the spot, or **Plan Block** to show where
+you'd put the selected material without spending it. Each player has one of
+each per session. Replace them or use **Clear Waypoint** and **Clear Plan**.
+
+For a world that stays open without a player, run `scripts/luvcraft-server`
+on the host. It announces on the LAN, listens on TCP and UDP 47475 and saves
+to `server.sexp` beside the usual save every minute and on Ctrl-C. Use
+`scripts/luvcraft-server --help` for a different path, port or seed. Only
+one process should write a given save.
+
 ### Terminals made of blocks
 
 ![Walking up to a terminal wall, running ls and opening a file in Vim](screenshots/luvcraft-terminal.gif)

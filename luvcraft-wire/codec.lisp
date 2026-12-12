@@ -572,6 +572,15 @@ The host confirms a change to all guests and sends current follows on joining."
   (companion :string "")
   (player :string ""))
 
+(define-message presence-message 25 :reliable
+  "One player's current appearance and temporary marks. Omission clears a mark."
+  (player :string "")
+  (appearance (:optional :string) nil)
+  (waypoint (:optional :site) nil)
+  (label :string "")
+  (plan (:optional :site) nil)
+  (material :string ""))
+
 (define-message pose-message 32 :unreliable
   (player :string "")
   (pose :pose (make-pose)))

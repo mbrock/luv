@@ -214,8 +214,12 @@
                (:file "luvcraft/luft/session-lobby")
                (:file "luvcraft/luft/remote-body")
                (:file "luvcraft/luft/company")
+               (:file "luvcraft/luft/appearance")
+               (:file "luvcraft/luft/visit")
                (:file "luvcraft/luft/history")
-               (:file "luvcraft/luft/soak"))
+               (:file "luvcraft/luft/presence")
+               (:file "luvcraft/luft/soak")
+               (:file "luvcraft/luft/server"))
   :in-order-to ((test-op (test-op "luvcraft/luft/game/test"))))
 
 (defsystem "luvcraft/luft/game/test"
@@ -230,9 +234,13 @@
                (:file "luvcraft/luft/player-table-tests")
                (:file "luvcraft/luft/living-world-tests")
                (:file "luvcraft/luft/company-tests")
+               (:file "luvcraft/luft/appearance-tests")
+               (:file "luvcraft/luft/visit-tests")
+               (:file "luvcraft/luft/presence-tests")
                (:file "luvcraft/luft/reconnect-tests")
                (:file "luvcraft/luft/history-tests")
-               (:file "luvcraft/luft/soak-tests"))
+               (:file "luvcraft/luft/soak-tests")
+               (:file "luvcraft/luft/server-tests"))
   :perform (test-op (operation component)
              (declare (ignore operation component))
              (uiop:symbol-call '#:luv.test-support '#:test-package

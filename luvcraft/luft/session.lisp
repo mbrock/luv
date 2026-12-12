@@ -492,9 +492,12 @@ beacon on UDP 47474."
   (or (saved-player-pose session identity)
       (let ((world (session-world session)))
         (multiple-value-bind (x y z yaw) (terrain:world-source-spawn (world-source world))
-          (wire:make-pose :tick (world-tick world)
-                          :position (vector (+ x 0.5d0) (+ y 0.5d0) (coerce z 'double-float))
-                          :yaw (wire:wrap-yaw (coerce yaw 'double-float)))))))
+          (let* ((spawn (vector (+ x 0.5d0) (+ y 0.5d0) (coerce z 'double-float)))
+                 (landing (free-spawn-landing world spawn)))
+            (wire:make-pose :tick (world-tick world)
+                            :position (if landing (coerce landing 'vector) spawn)
+                            :yaw (if landing (landing-yaw landing spawn)
+                                     (wire:wrap-yaw (coerce yaw 'double-float)))))))))
 
 (defun player-last-pose (session player)
   "PLAYER's latest pose as a wire pose, local or remote."
@@ -593,6 +596,7 @@ with who authored it (#OVEP9A), so a guest's inspector matches the host's."
                           (car guest)))
       (push (cons peer player) (session-guests session))
       (welcome-companions session peer)
+      (welcome-presences session peer)
       (session-log session "~A (~A) joined at sequence ~D." name identity
                    (session-journal-head session))
       player)))
@@ -891,6 +895,13 @@ set installed at its watermark, and the remap of the host's vocabulary."
 (defmethod handle-session-message ((session guest-session) peer (message wire:bye-message))
   (declare (ignore peer))
   (setf (session-state session) :closed)
+  (dolist (player (world-players (session-world session)))
+    (setf (player-presence player) nil))
+  (let* ((viewer (session-viewer session))
+         (workbench (and viewer (luv.workbench:application-workbench viewer))))
+    (when workbench
+      (luv.workbench:show-workbench-message
+       workbench "The host closed this game. Join another world from the lobby." :seconds 12)))
   (session-log session "The host said goodbye: ~A." (wire:bye-message-reason message)))
 
 ;;; Chunk hashes (#RELI34).  Hashing one chunk takes tens of milliseconds,
@@ -1074,7 +1085,8 @@ and PITCH are the local player's look, when a view knows it."
     (remove-world-player (session-world session) player))
   (update-world-strangers session)
   (when (eq (world-session (session-world session)) session)
-    (setf (world-session (session-world session)) nil))
+    (setf (player-presence (session-local-player session)) nil
+          (world-session (session-world session)) nil))
   session)
 
 (defun session-status (session)

@@ -184,3 +184,39 @@ not one."
   "VIEWER is closing: its chores end, and the LAN is no longer listened to."
   (remhash viewer *view-chores*)
   (stop-lan-discovery))
+
+(defun open-to-friends (viewer &key (port wire:+default-port+))
+  "Publish the running solo world without replacing its view, journal or player."
+  (let ((world (viewer-world viewer)) (player (viewer-local-player viewer)))
+    (when (world-session world) (error "Already playing a network game."))
+    (let ((session (host-luvcraft-world world player :port port
+                                                    :announce (format nil "~A's world" (player-name player)))))
+      (setf (session-viewer session) viewer
+            (viewer-auto-approved-gnome viewer) nil
+            (first (view-chores viewer)) 0d0)
+      session)))
+
+(clim:define-command (com-open-to-friends :command-table luvcraft-world :name "Open to Friends") ()
+  (let ((viewer (render:viewer-command-viewer)))
+    (call-companion-ui
+     viewer
+     (lambda ()
+       (let ((session (open-to-friends viewer)))
+         (luv.workbench:show-workbench-message
+          (luv.workbench:application-workbench viewer)
+          (list (format nil "Hosting ~A on port ~D" (session-world-name session)
+                        (net:endpoint-port (session-endpoint session)))
+                "Friends can join from the lobby. M-x Stop Hosting to close.")
+          :seconds 8))))))
+
+(clim:define-command (com-stop-hosting :command-table luvcraft-world :name "Stop Hosting") ()
+  (let ((viewer (render:viewer-command-viewer)))
+    (call-companion-ui
+     viewer
+     (lambda ()
+       (let ((session (world-session (viewer-world viewer))))
+         (unless (typep session 'host-session) (error "You aren't hosting a world."))
+         (close-world-session session)
+         (setf (first (view-chores viewer)) 0d0)
+         (luv.workbench:show-workbench-message
+          (luv.workbench:application-workbench viewer) "Hosting stopped. Playing solo."))))))

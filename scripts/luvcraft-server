@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+case ${1:-} in
+  --help|-h)
+    cat <<'EOF'
+Usage: scripts/luvcraft-server [--world FILE] [--port 47475] [--name Luvcraft]
+       [--autosave 60] [--radius 1] [--seed 1] [--relief alpine|meadow]
+
+Serve a persistent world on TCP and UDP, announcing it on the LAN.
+Defaults to server.sexp beside the ordinary Luvcraft save. Seed and relief
+only affect new worlds. Radius is in chunks around spawn and each guest.
+Saves every --autosave seconds and on Ctrl-C or SIGTERM.
+EOF
+    exit 0 ;;
+esac
+
+project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$project_root/scripts/require-dev-environment"
+exec sbcl --noinform --non-interactive --no-userinit \
+  --eval '(require :asdf)' \
+  --eval '(let ((*compile-verbose* nil) (*compile-print* nil)) (handler-bind ((warning (function muffle-warning)) (sb-ext:compiler-note (function muffle-warning))) (asdf:load-system "luvcraft/luft/game")))' \
+  --eval '(luvcraft.luft.game::server-main (uiop:command-line-arguments))' \
+  --end-toplevel-options "$@"

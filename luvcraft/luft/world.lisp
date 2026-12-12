@@ -25,6 +25,8 @@ quickbar begins: things to build a house with, colours, and a lamp.")
   ((id :initarg :id :reader player-id
        :documentation "A stable identity, the key of the world's players table.")
    (name :initarg :name :accessor player-name)
+   (presence :initform nil :accessor player-presence
+             :documentation "Appearance and temporary marks, scoped to the player's stay.")
    (character :initarg :character :initform nil :accessor player-character
               :documentation "The walking character whose body the world simulates.")
    (record :initarg :record :initform nil :accessor player-saved-record
@@ -510,9 +512,9 @@ own, so its record is the one it last sent (player-table.lisp)."
           (t (player-stock-record player)))))
 
 (defun world-player-records (world player &key yaw pitch)
-  "WORLD's players table, PLAYER, who saves it, first: everyone here, then
-everyone who has been."
-  (append (list (player-table-record world player :yaw yaw :pitch pitch))
+  "Everyone here, then everyone who has been. Put the saving PLAYER first
+when there is one; a dedicated server has no local player."
+  (append (when player (list (player-table-record world player :yaw yaw :pitch pitch)))
           (loop for other in (world-players world)
                 unless (eq other player)
                   collect (player-table-record world other))

@@ -70,6 +70,11 @@
          (previous (mesh-view-clip prev-world previous-camera-position previous-camera-right
                                    previous-camera-up previous-camera-forward
                                    previous-camera-projection divisor))
+         ;; Three spare instance lanes carry coat RGB. Only the two flat
+         ;; rust materials from avatar/build-avatar.py take the dye.
+         (coat (vec3 (swizzle heading :w) (swizzle previous-heading :z) (swizzle previous-heading :w)))
+         (cloth (- albedo (vec3 0.52712 0.09306 0.02843)))
+         (trim (- albedo (vec3 0.27050 0.04231 0.01298)))
          (jitter (representation (swizzle temporal-parameters :xy))))
     (set-output clip-position
                 (vec4 (+ (swizzle current :x) (* (swizzle jitter :x) (swizzle current :w)))
@@ -80,7 +85,11 @@
                 (+ (* sideways (swizzle normal :x))
                    (+ (* facing (swizzle normal :z))
                       (vec3 0.0 0.0 (swizzle normal :y)))))
-    (set-output surface-color albedo)
+    (set-output surface-color
+                (if (> (swizzle coat :x) 0.0)
+                    (if (< (dot cloth cloth) 0.000001) coat
+                        (if (< (dot trim trim) 0.000001) (* coat 0.5) albedo))
+                    albedo))
     (set-output edge-light (swizzle heading :z))
     (set-output current-clip current)
     (set-output previous-clip previous)))
@@ -424,6 +433,14 @@
           (if continuous-p
               (replace instance prev-instance :start1 8 :end1 16)
               (replace instance instance :start1 8 :end1 16 :start2 0 :end2 8))
+          ;; Previous heading needs only XY for motion. A zero red lane
+          ;; leaves ordinary companions' albedo untouched.
+          (when (eq kind :avatar)
+            (let ((coat (avatar-coat agent)))
+              (when coat
+                (setf (aref instance 7) (first coat)
+                      (aref instance 14) (second coat)
+                      (aref instance 15) (third coat)))))
           (luv:write-buffer (temporal-companion-frame-palette gpu-frame) palette)
           (luv:write-buffer (temporal-companion-frame-previous-palette gpu-frame) prev-palette)
           (luv:write-buffer (temporal-companion-frame-instance gpu-frame) instance)

@@ -12,8 +12,8 @@
 (defun make-octets (length)
   (make-array length :element-type 'octet :initial-element 0))
 
-(defconstant +protocol-version+ 2
-  "2: a welcome's placements carry their provenance.")
+(defconstant +protocol-version+ 3
+  "3: players share appearances, waypoints and building plans.")
 (defconstant +world-tag-length+ 16
   "A world tag is the 16-octet MD5 of recipe and vocabulary (#RELI34).")
 (defconstant +header-length+ 35

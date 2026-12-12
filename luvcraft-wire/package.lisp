@@ -110,6 +110,9 @@ exactly what an encoder would have written.")
    #:ride-message-rider #:ride-message-entity #:ride-message-action
    #:throw-message #:make-throw-message #:throw-message-p
    #:throw-message-kind #:throw-message-position #:throw-message-velocity
+   #:presence-message #:make-presence-message #:presence-message-player
+   #:presence-message-appearance #:presence-message-waypoint #:presence-message-label
+   #:presence-message-plan #:presence-message-material
    #:pose-message #:make-pose-message #:pose-message-p
    #:pose-message-player #:pose-message-pose
    #:entity-snapshot-message #:make-entity-snapshot-message
