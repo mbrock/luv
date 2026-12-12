@@ -92,6 +92,22 @@
           (clim:find-command-table 'host:luvcraft-viewer)
           (slot-value viewer 'clim-internals::disabled-commands) nil
           (render:viewer-mode viewer) (make-instance 'render:first-person-mode))
+    (let ((menu (clim:make-application-frame 'mcluv:command-menu :owner-frame viewer
+                                             :command-tables (mcluv:command-menu-tables-for viewer))))
+      (flet ((press (key &optional character)
+               (mcluv:handle-command-menu-key-event
+                menu (make-instance 'luv:canvas-key-press-event :timestamp 0 :key-name key :character character))))
+        (is equal '(host::com-inventory) (mcluv:command-menu-selected-command menu))
+        (press :tab)
+        (press :tab)
+        (is equal '(host::com-open-to-friends) (mcluv:command-menu-selected-command menu))
+        (press :down)
+        (is eq :continue (press :return))
+        (true (null (mcluv:command-menu-selected-command menu)))
+        (mcluv:handle-command-menu-pointer-press menu 50 120 :left)
+        (map nil (lambda (c) (press :text c)) "hotbar blocks")
+        (is equal '(:execute (host::com-inventory))
+            (multiple-value-list (mcluv:handle-command-menu-pointer-press menu 520 380 :left)))))
     (dolist (event (list (make-instance 'luv:canvas-key-press-event
                                       :timestamp 0 :key-name :x
                                       :unshifted-character #\x :modifiers '(:meta))

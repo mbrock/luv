@@ -408,6 +408,20 @@
   (loop for character across string
         do (prompt-key prompt :x character)))
 
+(define-test action-prompts-submit-only-valid-choices-or-bounded-text
+  (let ((prompt (make-instance 'test-prompt)))
+    (mcluv:open-prompt prompt :action "Wear"
+                       :completer (lambda (text)
+                                    (remove-if-not (lambda (name) (search text name)) '("rust" "rose" "fern"))))
+    (prompt-type prompt "r")
+    (is equal '(:submit "rose") (multiple-value-list (mcluv::handle-action-prompt-press prompt 520 40 144)))
+    (prompt-type prompt "z")
+    (is eq :continue (prompt-key prompt :return nil))
+    (mcluv:open-prompt prompt :action "Share" :limit 4)
+    (is eq :continue (prompt-key prompt :return nil))
+    (prompt-type prompt "Tower")
+    (is equal '(:submit "Towe") (multiple-value-list (prompt-key prompt :return nil)))))
+
 (define-test prompt-completes-submits-and-remembers
   (let ((prompt (make-instance 'test-prompt))
         (names '("select" "send-escape" "terminal")))

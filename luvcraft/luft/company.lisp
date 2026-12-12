@@ -70,7 +70,7 @@
   (let ((viewer (render:viewer-command-viewer)))
     (luv.workbench:open-workbench-prompt
      (luv.workbench:application-workbench viewer)
-     :label "Say:"
+     :label "Chat with everyone" :action "Send" :limit *chat-line-limit*
      :function (lambda (text)
                  (call-companion-ui viewer (lambda () (say-in-world (viewer-world viewer) text)))))))
 

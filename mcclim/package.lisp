@@ -78,6 +78,7 @@
            #:command-menu-entry-command-name
            #:command-menu-entry-table
            #:command-menu-tables-for
+           #:command-menu-groups-for
            #:command-menu-entries-for-tables
            #:matching-command-menu-entries
            #:refresh-command-menu-entries

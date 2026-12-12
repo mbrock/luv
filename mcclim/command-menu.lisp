@@ -7,17 +7,22 @@
 
 (defconstant +command-menu-width+ 620)
 (defconstant +command-menu-height+ 420)
-(defconstant +command-menu-margin+ 26)
-(defconstant +command-menu-row-height+ 34)
-(defconstant +command-menu-result-limit+ 8)
+(defconstant +command-menu-margin+ 18)
+(defconstant +command-menu-row-height+ 36)
+(defconstant +command-menu-result-limit+ 6)
 (defconstant +command-menu-field-top+ 54)
 (defconstant +command-menu-field-bottom+ 98)
-(defconstant +command-menu-results-top+ 116)
+(defconstant +command-menu-results-top+ 142)
 (defconstant +command-menu-query-limit+ 80)
 (defconstant +command-menu-viewport-margin+ 24)
 
-(defun command-menu-alpha-ink (red green blue alpha)
-  (compose-in (make-rgb-color red green blue) (make-opacity alpha)))
+(defun field-text-tail (pane text style width)
+  (if (<= (text-size pane text :text-style style) width) text
+      (loop with lo = 0 with hi = (length text)
+            while (< lo hi) for mid = (floor (+ lo hi) 2)
+            do (if (> (text-size pane text :start mid :text-style style) width)
+                   (setf lo (1+ mid)) (setf hi mid))
+            finally (return (subseq text lo)))))
 
 (define-condition command-menu-requires-direct-gpu (error)
   ((object :initarg :object :reader command-menu-non-gpu-object))
@@ -37,7 +42,11 @@
 (defclass command-menu-entry ()
   ((label :initarg :label :reader command-menu-entry-label)
    (command-name :initarg :command-name :reader command-menu-entry-command-name)
-   (table :initarg :table :reader command-menu-entry-table))
+   (table :initarg :table :reader command-menu-entry-table)
+   (group :initform "More" :accessor entry-group)
+   (hint :initform nil :accessor entry-hint)
+   (unavailable :initform nil :accessor entry-unavailable)
+   (shortcut :initform nil :accessor entry-shortcut))
   (:documentation
    "One cached, executable command-table entry displayed by M-x."))
 
@@ -61,6 +70,11 @@ their semantic layers should remain separately inspectable."))
 (defmethod command-menu-tables-for ((owner-frame t))
   (declare (ignore owner-frame))
   nil)
+
+(defgeneric command-menu-groups-for (owner)
+  (:documentation "Ordered (title (command &optional hint unavailable-reason) ...) groups.
+Only commands in the current vocabulary appear. Unlisted commands go under More.")
+  (:method (owner) (declare (ignore owner)) nil))
 
 (defun command-menu-entries-for-tables
     (tables &key owner-frame (inherited nil))
@@ -119,9 +133,13 @@ application currently disables.  Required arguments are read after selection."
    ;; Command discovery happens explicitly at construction or refresh time.
    ;; Repaint reads only these cached rows and never invokes application code.
    (entries :initform nil :accessor command-menu-entries)
+   (groups :initform nil :accessor command-menu-groups)
+   (group-index :initform 0 :accessor command-menu-group-index)
    (results :initform nil :accessor command-menu-results)
    (query :initform "" :accessor command-menu-query)
    (selected :initform 0 :accessor command-menu-selected)
+   (window-start :initform 0 :accessor menu-window-start)
+   (hover :initform nil :accessor menu-hover)
    (pending-command :initform nil :accessor command-menu-pending-command)
    (argument-values :initform nil :accessor command-menu-argument-values)
    (argument-type :initform nil :accessor command-menu-argument-type)
@@ -149,11 +167,22 @@ application currently disables.  Required arguments are read after selection."
 
 (defun update-command-menu-results (frame &key reset-selection-p)
   "Synchronously filter FRAME's cached entries without repainting it."
-  (setf (command-menu-results frame)
-        (matching-command-menu-entries
-         (command-menu-entries frame) (command-menu-query frame)))
+  (let* ((group (nth (command-menu-group-index frame) (command-menu-groups frame)))
+         (entries (if (zerop (command-menu-group-index frame))
+                      (command-menu-entries frame)
+                      (remove-if-not (lambda (entry) (equal group (entry-group entry))) (command-menu-entries frame))))
+         (query (command-menu-query frame))
+         (direct (matching-command-menu-entries entries query)))
+    (setf (command-menu-results frame)
+          (if (or (null (command-menu-groups frame)) (eq direct entries)) direct
+              (append direct
+                      (matching-command-menu-entries
+                       (remove-if (lambda (entry) (member entry direct)) entries) query
+                       :key (lambda (entry)
+                              (format nil "~A ~A ~A" (command-menu-entry-label entry)
+                                      (entry-group entry) (or (entry-hint entry) ""))))))))
   (when reset-selection-p
-    (setf (command-menu-selected frame) 0))
+    (setf (command-menu-selected frame) 0 (menu-window-start frame) 0 (menu-hover frame) nil))
   frame)
 
 (defun refresh-command-menu-entries (frame)
@@ -168,6 +197,33 @@ application currently disables.  Required arguments are read after selection."
          :owner-frame (command-menu-owner-frame frame)
          :inherited (command-menu-inherited-p frame))
         (command-menu-dirty-p frame) t)
+  (let ((groups (command-menu-groups-for (command-menu-owner-frame frame)))
+        (remaining (command-menu-entries frame)) (ordered nil) (bound nil))
+    (dolist (table (command-menu-command-tables frame))
+      (map-over-command-table-keystrokes
+       (lambda (label gesture item)
+         (declare (ignore label))
+         (when (eq :command (command-menu-item-type item))
+           (let* ((command (command-menu-item-value item))
+                  (entry (find (command-name command) remaining :key #'command-menu-entry-command-name))
+                  (key (format-gesture gesture)))
+             ;; A window binding shadows the same gesture in a gameplay table.
+             (when (and entry (null (command-arguments command)) (not (member key bound :test #'equal)))
+               (setf (entry-shortcut entry) key))
+             (push key bound))))
+       table :inherited (command-menu-inherited-p frame)))
+    (loop for (title . specs) in groups do
+      (loop for (name hint unavailable) in specs
+            for entry = (find name remaining :key #'command-menu-entry-command-name)
+            when entry do
+              (setf (entry-group entry) title (entry-hint entry) hint
+                    (entry-unavailable entry) unavailable
+                    remaining (remove entry remaining))
+              (push entry ordered)))
+    (setf (command-menu-entries frame) (nreconc ordered remaining)
+          (command-menu-group-index frame) 0
+          (command-menu-groups frame)
+          (when groups (append '("All") (mapcar #'first groups) (when remaining '("More"))))))
   (update-command-menu-results frame :reset-selection-p t))
 
 (defmethod initialize-instance :after ((frame command-menu-state) &key)
@@ -184,9 +240,8 @@ application currently disables.  Required arguments are read after selection."
          (selected (if (plusp count)
                        (mod (command-menu-selected frame) count)
                        0))
-         (start
-           (min (max 0 (- selected (1- +command-menu-result-limit+)))
-                (max 0 (- count +command-menu-result-limit+)))))
+         (start (max 0 (- selected (1- +command-menu-result-limit+))
+                     (min selected (menu-window-start frame) (- count +command-menu-result-limit+)))))
     (values (subseq results start
                     (min count (+ start +command-menu-result-limit+)))
             start)))
@@ -195,9 +250,9 @@ application currently disables.  Required arguments are read after selection."
   "Return FRAME's selected command name as a command form, or NIL."
   (let ((results (command-menu-results frame)))
     (when results
-      (list
-       (command-menu-entry-command-name
-        (nth (mod (command-menu-selected frame) (length results)) results))))))
+      (let ((entry (nth (mod (command-menu-selected frame) (length results)) results)))
+        (unless (entry-unavailable entry)
+          (list (command-menu-entry-command-name entry)))))))
 
 ;; A noninteractive ACCEPT stream lets the presentation method own parsing.
 ;; For Tab, ask that same method's COMPLETE-INPUT function for possibilities;
@@ -288,21 +343,28 @@ Named options retain the command's defaults; M-x asks for required arguments."
           (edit-command-menu-query frame (first possibilities))))
     (parse-error () nil)))
 
-(defun draw-command-menu-row (stream entry top selected-p)
-  (let ((left +command-menu-margin+)
-        (right (- +command-menu-width+ +command-menu-margin+)))
-    (draw-analytic-rounded-rectangle*
-     stream left (+ top 2) right (- (+ top +command-menu-row-height+) 2)
-     :radius 7
-     :ink (if selected-p
-              (ui-ink :selection-soft)
-              (ui-ink :surface)))
-    (draw-text* stream (command-menu-entry-label entry) (+ left 12)
-                (+ top (/ +command-menu-row-height+ 2))
+(defun menu-tab-width (frame)
+  (/ (- +command-menu-width+ (* 2 +command-menu-margin+)) (length (command-menu-groups frame))))
+
+(defun draw-command-menu-row (pane entry top selected-p hovered)
+  (let* ((left +command-menu-margin+) (right (- +command-menu-width+ left))
+         (y (+ top (/ +command-menu-row-height+ 2)))
+         (shortcut (entry-shortcut entry)) (reason (entry-unavailable entry))
+         (hint (or (and (or selected-p hovered) reason) (entry-hint entry))))
+    (when (or selected-p hovered)
+      (draw-analytic-rounded-rectangle* pane left (+ top 1) right (+ top +command-menu-row-height+ -1)
+                                        :radius 8 :ink (ui-ink (if selected-p :selection-soft :hover))))
+    (draw-text* pane (command-menu-entry-label entry) (+ left 12) y
                 :align-y :center :text-size (ui-text-size :body)
-                :ink (if selected-p
-                         (ui-ink :text)
-                         (ui-ink :text)))))
+                :text-face (if selected-p :bold :roman) :ink (ui-ink (if reason :muted :text)))
+    (when reason
+      (draw-text* pane "–" (- right 20) y :align-y :center :ink (ui-ink :muted)))
+    (when hint
+      (draw-text* pane hint 225 y :align-y :center :text-size (ui-text-size :caption)
+                  :ink (ui-ink (if (eq hint reason) :decline :muted))))
+    (when shortcut
+      (let ((width (max 26 (+ 12 (text-size pane shortcut :text-style (make-text-style :sans-serif :roman 12))))))
+        (draw-ui-keycap pane shortcut (- right width 10) (- y 10) :width width :height 20)))))
 
 (defun ensure-command-menu-gpu-medium (medium)
   (unless (typep medium 'luv-gpu-medium)
@@ -321,46 +383,53 @@ Named options retain the command's defaults; M-x asks for required arguments."
       (with-sheet-medium (medium pane)
         (ensure-command-menu-gpu-medium medium)
         (draw-ui-panel medium left top right-edge bottom)
-        (draw-text* pane "M-x" margin 30
+        (draw-ui-keycap pane "M-x" margin 17 :width 42 :height 26)
+        (draw-text* pane (if (command-menu-pending-command frame)
+                             (command-menu-entry-label
+                              (find (command-menu-pending-command frame) (command-menu-entries frame)
+                                    :key #'command-menu-entry-command-name))
+                             "Commands") 72 30
                     :align-y :center :text-size (ui-text-size :heading) :text-face :bold
                     :ink (ui-ink :text))
-        (draw-text* pane "Esc cancels" right 30
-                    :align-x :right :align-y :center :text-size (ui-text-size :caption)
-                    :ink (ui-ink :muted))
-        (draw-analytic-rounded-rectangle*
-         medium margin +command-menu-field-top+
-         right +command-menu-field-bottom+
-         :radius 9 :ink (ui-ink :focus))
-        (draw-analytic-rounded-rectangle*
-         medium (+ margin 1) (+ +command-menu-field-top+ 1)
-         (- right 1) (- +command-menu-field-bottom+ 1)
-         :radius 8 :ink (ui-ink :raised))
+        (when results
+          (draw-text* pane (format nil "~D of ~D" (1+ selected) (length results)) right 30
+                      :align-x :right :align-y :center :text-size (ui-text-size :caption)
+                      :ink (ui-ink :muted)))
+        (draw-ui-surface pane margin +command-menu-field-top+ right +command-menu-field-bottom+
+                         :radius 10 :rim 2 :edge :focus :fill :raised)
         (let* ((prompt (if (command-menu-pending-command frame)
                            (format nil "~A: "
                                    (getf (command-menu-argument-options frame)
                                          :prompt))
-                           "M-x "))
-               (text (concatenate 'string prompt query))
+                           ""))
+               (style (make-text-style :sans-serif :roman (ui-text-size :body)))
+               (text (field-text-tail pane (concatenate 'string prompt query) style (- right margin 28)))
                (text-x (+ margin 12))
                (text-y (/ (+ +command-menu-field-top+
                               +command-menu-field-bottom+)
                            2))
-               (width (text-size pane text
-                                 :text-style
-                                 (make-text-style :sans-serif :roman (ui-text-size :body)))))
-          (draw-text* pane text text-x text-y
-                      :align-y :center :text-size (ui-text-size :body)
-                      :ink (ui-ink :text))
+               (width (text-size pane text :text-style style)))
+          (draw-text* pane (if (zerop width) "Search commands…" text) (if (zerop width) (+ text-x 9) text-x) text-y
+                      :align-y :center :text-style style :ink (ui-ink (if (zerop width) :muted :text)))
           (draw-rectangle* pane (+ text-x width 2) (- text-y 11)
                            (+ text-x width 4) (+ text-y 11)
                            :ink (ui-ink :focus)))
+        (unless (command-menu-pending-command frame)
+          (loop for title in (command-menu-groups frame) for i from 0
+                for w = (menu-tab-width frame) for x = (+ margin (* i w))
+                for active = (= i (command-menu-group-index frame)) do
+            (when active
+              (draw-analytic-rounded-rectangle* pane x 106 (+ x w) 136 :radius 8 :ink (ui-ink :forest)))
+            (draw-text* pane title (+ x (/ w 2)) 121 :align-x :center :align-y :center
+                        :text-size (ui-text-size :caption) :text-face :bold
+                        :ink (ui-ink (if active :on-accent :muted)))))
         (multiple-value-bind (visible start)
             (command-menu-visible-results frame)
           (loop for entry in visible
                 for index from start
                 for y from +command-menu-results-top+
                       by +command-menu-row-height+
-                do (draw-command-menu-row pane entry y (= index selected))))
+                do (draw-command-menu-row pane entry y (= index selected) (eql index (menu-hover frame)))))
         (when (null results)
           (draw-text* pane
                       (or (command-menu-argument-error frame)
@@ -372,14 +441,13 @@ Named options retain the command's defaults; M-x asks for required arguments."
                       (+ +command-menu-results-top+ 20)
                       :align-y :center :text-size (ui-text-size :body)
                       :ink (ui-ink :muted)))
-        (draw-text* pane
-                    (if (command-menu-pending-command frame)
-                        "RET accepts  ·  Esc cancels"
-                        (format nil "~D command~:P  ·  ↑↓ choose  ·  RET runs"
-                                (length results)))
-                    margin (- +command-menu-height+ 24)
-                    :align-y :center :text-size (ui-text-size :caption)
-                    :ink (ui-ink :muted))))))
+        (unless (command-menu-pending-command frame)
+          (draw-text* pane (if (command-menu-groups frame) "Tab to switch groups" "Use arrow keys to choose")
+                      margin 385 :align-y :center :text-size (ui-text-size :caption) :ink (ui-ink :muted)))
+        (draw-ui-action pane 340 366 461 404 "Cancel" "Esc" :inset)
+        (draw-ui-action pane 469 366 right 404 (if (command-menu-pending-command frame) "Accept" "Run")
+                        "Enter" (if (or (command-menu-pending-command frame) (command-menu-selected-command frame))
+                                    :forest :inset))))))
 
 (defun command-menu-mirror (frame &key (errorp t))
   "Return FRAME's embedded direct-GPU mirror."
@@ -492,8 +560,10 @@ edge and Slug glyph at twice the samples without a raster upscale."
 (defun move-command-menu-selection (frame delta)
   (let ((count (length (command-menu-results frame))))
     (when (plusp count)
-      (setf (command-menu-selected frame)
-            (mod (+ (command-menu-selected frame) delta) count))
+      (setf (menu-hover frame) nil
+            (command-menu-selected frame)
+            (mod (+ (command-menu-selected frame) delta) count)
+            (menu-window-start frame) (nth-value 1 (command-menu-visible-results frame)))
       (invalidate-command-menu frame)))
   frame)
 
@@ -504,6 +574,10 @@ edge and Slug glyph at twice the samples without a raster upscale."
   (setf (command-menu-argument-error frame) nil)
   (invalidate-command-menu frame))
 
+(defun select-command-group (frame index)
+  (setf (command-menu-group-index frame) index)
+  (edit-command-menu-query frame ""))
+
 (defun handle-command-menu-key-event (frame event)
   "Handle one portable key press and return ACTION and optional COMMAND.
 
@@ -511,7 +585,8 @@ ACTION is :CONTINUE, :DISMISS, or :EXECUTE.  This function never calls the
 application command while it is updating or repainting M-x; the host dismisses
 its modal surface first and passes COMMAND to EXECUTE-COMMAND-MENU-COMMAND."
   (check-type event luv:canvas-key-press-event)
-  (when (luv:canvas-key-event-repeat-p event)
+  (when (and (luv:canvas-key-event-repeat-p event)
+             (not (member (luv:canvas-key-event-key-name event) '(:up :down :backspace))))
     (return-from handle-command-menu-key-event (values :continue nil)))
   (let ((key (luv:canvas-key-event-key-name event))
         (character (luv:canvas-key-event-character event)))
@@ -520,8 +595,11 @@ its modal surface first and passes COMMAND to EXECUTE-COMMAND-MENU-COMMAND."
       ((:return :keypad-enter)
        (submit-command-menu frame))
       (:tab
-       (when (command-menu-pending-command frame)
-         (complete-command-menu-argument frame))
+       (cond ((command-menu-pending-command frame) (complete-command-menu-argument frame))
+             ((command-menu-groups frame)
+              (select-command-group frame (mod (+ (command-menu-group-index frame)
+                                                  (if (member :shift (luv:canvas-key-event-modifiers event)) -1 1))
+                                               (length (command-menu-groups frame))))))
        (values :continue nil))
       (:up
        (move-command-menu-selection frame -1)
@@ -548,20 +626,26 @@ its modal surface first and passes COMMAND to EXECUTE-COMMAND-MENU-COMMAND."
                        (string character))))
        (values :continue nil)))))
 
-(defun handle-command-menu-pointer-press (frame x y button)
-  "Select the result row at local X,Y and return ACTION and COMMAND."
-  (when (and (eq button :left)
-             (<= 0 x +command-menu-width+)
-             (<= +command-menu-results-top+ y +command-menu-height+))
+(defun command-menu-row-at (frame x y)
+  (when (and (<= +command-menu-margin+ x (- +command-menu-width+ +command-menu-margin+))
+             (>= y +command-menu-results-top+))
     (let ((row (floor (- y +command-menu-results-top+)
                       +command-menu-row-height+)))
       (multiple-value-bind (visible start)
           (command-menu-visible-results frame)
-        (when (< row (length visible))
-          (setf (command-menu-selected frame) (+ start row))
-          (invalidate-command-menu frame)
-          (return-from handle-command-menu-pointer-press
-            (submit-command-menu frame))))))
+        (when (< row (length visible)) (+ start row))))))
+
+(defun handle-command-menu-pointer-press (frame x y button)
+  "Select the result row at local X,Y and return ACTION and COMMAND."
+  (when (eq button :left)
+    (let ((index (command-menu-row-at frame x y)))
+      (cond ((and (<= 366 y 404) (<= 340 x 461)) (return-from handle-command-menu-pointer-press :dismiss))
+            ((or index (and (<= 366 y 404) (<= 469 x 602)))
+             (when index (move-command-menu-selection frame (- index (command-menu-selected frame))))
+             (return-from handle-command-menu-pointer-press (submit-command-menu frame)))
+            ((and (command-menu-groups frame) (not (command-menu-pending-command frame))
+                  (<= 106 y 136) (<= +command-menu-margin+ x) (< x 602))
+             (select-command-group frame (floor (- x +command-menu-margin+) (menu-tab-width frame)))))))
   (values :continue nil))
 
 (defun execute-command-menu-command

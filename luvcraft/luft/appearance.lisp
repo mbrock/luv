@@ -41,7 +41,9 @@
                    when (uiop:string-prefix-p prefix name) collect name)))
       (if (world-session world)
           (luv.workbench:open-workbench-prompt
-           workbench :label (format nil "Avatar color (now ~A):" (first (player-appearance player)))
+           workbench :label (format nil "Avatar color · wearing ~A" (first (player-appearance player)))
+           :action "Wear" :swatches (loop for (name rgb) in *avatar-appearances*
+                                          collect (cons name (apply #'clim:make-rgb-color rgb)))
            :completer #'complete
            :function (lambda (text) (call-companion-ui viewer (lambda () (choose text)))))
           (luv.workbench:show-workbench-message workbench "Join a multiplayer session to choose an avatar color.")))))

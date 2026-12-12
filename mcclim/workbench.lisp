@@ -548,17 +548,18 @@ wide: its margin, or clear above APPLICATION's bottom band where they meet."
   workbench)
 
 (defun open-workbench-prompt (workbench &key (label "") (initial "") completer function
-                                             select-first-p)
+                                             select-first-p action swatches (limit mcluv::+prompt-text-limit+))
   "Read a line with LABEL, starting from INITIAL, offering what COMPLETER
 returns for the text so far, and call FUNCTION with the submitted line once
 the prompt has closed.  Escape or C-g closes it without calling FUNCTION.
-SELECT-FIRST-P starts with the first candidate chosen."
+SELECT-FIRST-P starts with the first candidate chosen. ACTION names a button
+for a nonempty line or a choice from COMPLETER, with optional (name . ink) SWATCHES."
   (call-with-workbench-frame-mutation
    workbench
    (lambda ()
      (%open-workbench-prompt workbench :label label :initial initial
                                        :completer completer :continuation function
-                                       :select-first-p select-first-p))))
+                                       :select-first-p select-first-p :action action :swatches swatches :limit limit))))
 
 (defun %close-workbench-prompt (workbench)
   (when (eq :prompt (workbench-active-tool workbench))
@@ -572,18 +573,15 @@ SELECT-FIRST-P starts with the first candidate chosen."
    workbench (lambda () (%close-workbench-prompt workbench)))
   nil)
 
-(defun handle-workbench-prompt-key (workbench event)
+(defun handle-workbench-prompt-result (workbench action &optional text)
   (let ((frame (workbench-frame workbench)))
-    (multiple-value-bind (action text) (mcluv:handle-prompt-key-event frame event)
-      (case action
-        (:dismiss (%close-workbench-prompt workbench))
-        (:submit
-         (let ((continuation (mcluv:prompt-continuation frame)))
-           (%close-workbench-prompt workbench)
-           (when continuation (funcall continuation text))))
-        (t
-         ;; Candidates change the panel's height.
-         (place-workbench-pane workbench :prompt #'mcluv:prompt-placement))))))
+    (case action
+      (:dismiss (%close-workbench-prompt workbench))
+      (:submit
+       (let ((continuation (mcluv:prompt-continuation frame)))
+         (%close-workbench-prompt workbench)
+         (when continuation (funcall continuation text))))
+      (:continue (place-workbench-pane workbench :prompt #'mcluv:prompt-placement)))))
 
 ;;; Messages: passive text at the top right, as StumpWM's message window.
 
@@ -810,35 +808,38 @@ when SECONDS is NIL.  ERROR-P shows them as an error."
       (:modal
        (case (workbench-active-tool workbench)
          (:command-menu
-          (cond
-            ((typep event 'luv:canvas-key-press-event)
-             (multiple-value-bind (action command)
-                 (mcluv:handle-command-menu-key-event frame event)
-               (case action
-                 (:dismiss (%close-workbench-command-menu workbench))
-                 (:execute
-                  (mcluv:execute-command-menu-command
-                   frame command
-                   :before-execute
-                   (lambda ()
-                     (%close-workbench-command-menu workbench)))))))
-            ((and authored-hit-p
-                  (typep event 'luv:canvas-pointer-button-press-event))
-             (let ((pane (workbench-tool-pane workbench :command-menu)))
-               (multiple-value-bind (x y)
-                   (workbench-pane-local-position workbench pane event)
-                 (multiple-value-bind (action command)
-                     (mcluv:handle-command-menu-pointer-press
-                      frame x y (luv:canvas-pointer-event-button event))
-                   (when (eq action :execute)
-                     (mcluv:execute-command-menu-command
-                      frame command
-                      :before-execute
-                      (lambda ()
-                        (%close-workbench-command-menu workbench))))))))))
+          (multiple-value-bind (action command)
+              (cond
+                ((typep event 'luv:canvas-key-press-event) (mcluv:handle-command-menu-key-event frame event))
+                ((and authored-hit-p (typep event 'luv:canvas-pointer-event))
+                 (multiple-value-bind (x y)
+                     (workbench-pane-local-position workbench (workbench-tool-pane workbench :command-menu) event)
+                   (typecase event
+                     (luv:canvas-pointer-motion-event
+                      (let ((row (mcluv::command-menu-row-at frame x y)))
+                        (unless (eql row (mcluv::menu-hover frame))
+                          (setf (mcluv::menu-hover frame) row)
+                          (mcluv::invalidate-command-menu frame))))
+                     (luv:canvas-pointer-wheel-event
+                      (let ((delta (luv:canvas-pointer-event-scroll-y event)))
+                        (unless (zerop delta) (mcluv::move-command-menu-selection frame (if (plusp delta) -1 1)))))
+                     (luv:canvas-pointer-button-press-event
+                      (mcluv:handle-command-menu-pointer-press frame x y (luv:canvas-pointer-event-button event)))))))
+            (case action
+              (:dismiss (%close-workbench-command-menu workbench))
+              (:execute (mcluv:execute-command-menu-command
+                         frame command :before-execute (lambda () (%close-workbench-command-menu workbench)))))))
          (:prompt
-          (when (typep event 'luv:canvas-key-press-event)
-            (handle-workbench-prompt-key workbench event)))
+          (cond ((typep event 'luv:canvas-key-press-event)
+                 (multiple-value-call #'handle-workbench-prompt-result workbench
+                   (mcluv:handle-prompt-key-event frame event)))
+                ((and authored-hit-p (mcluv::prompt-action frame)
+                      (typep event 'luv:canvas-pointer-button-press-event)
+                      (eq (luv:canvas-pointer-event-button event) :left))
+                 (let ((pane (workbench-tool-pane workbench :prompt)))
+                   (multiple-value-bind (x y) (workbench-pane-local-position workbench pane event)
+                     (multiple-value-call #'handle-workbench-prompt-result workbench
+                       (mcluv::handle-action-prompt-press frame (clim:bounding-rectangle-width pane) x y)))))))
          (:keymap
           (when (or (and (typep event 'luv:canvas-key-press-event)
                          (eq :dismiss

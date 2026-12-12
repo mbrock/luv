@@ -105,6 +105,8 @@ including edits, without changing residency or mistaking unloaded cells for air.
                       (unless label (error "Choose one friend from the list."))
                       (visit-player viewer (cdr (assoc label choices :test #'equal))))))
            (luv.workbench:open-workbench-prompt
-            (luv.workbench:application-workbench viewer) :label "Visit:" :select-first-p t
+            (luv.workbench:application-workbench viewer) :label "Visit a friend" :action "Visit"
+            :swatches (loop for (label . player) in choices
+                            collect (cons label (apply #'clim:make-rgb-color (second (player-appearance player)))))
             :completer #'matches
             :function (lambda (text) (call-companion-ui viewer (lambda () (choose text)))))))))))

@@ -70,7 +70,7 @@
      (lambda ()
        (let ((target (mark-target viewer)))
          (luv.workbench:open-workbench-prompt
-          (luv.workbench:application-workbench viewer) :label "Waypoint name:"
+          (luv.workbench:application-workbench viewer) :label "Name this waypoint" :action "Share" :limit 32
           :function (lambda (text)
                       (call-companion-ui
                        viewer (lambda ()

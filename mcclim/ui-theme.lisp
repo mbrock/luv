@@ -110,7 +110,7 @@
         (:decline
          (draw-text* medium "×" x center :align-x :center :align-y :center
                      :text-size 18 :text-face :bold :ink ink))))
-    (draw-text* medium label (/ (+ left (if (eq role :inset) 3 21) key-x) 2) center
+    (draw-text* medium label (/ (+ left (if (member role '(:inset :forest)) 3 21) key-x) 2) center
                 :align-x :center :align-y :center :text-size (ui-text-size :body)
                 :text-face :bold :ink ink)
     (draw-ui-keycap medium key key-x (- center 9) :width key-width :height 18)))
