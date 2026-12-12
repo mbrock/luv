@@ -48,5 +48,11 @@
   (cl+ssl/config:define-libcrypto-path "libcrypto-4-x64.dll")
   (cl+ssl/config:define-libssl-path "libssl-4-x64.dll"))
 
+;; Match mmap's POSIX backend. Inlining the Windows implementation into
+;; pngload specializes SIZE to NIL (infer from the file) even in the handle
+;; branches that require an explicit size. Keep those checks in %MMAP.
+(asdf:load-system "mmap")
+(declaim (notinline mmap::%mmap))
+
 (load (merge-pathnames "scripts/windows-image.lisp"
                        (windows-build-directory "LUV_WINDOWS_ROOT")))
