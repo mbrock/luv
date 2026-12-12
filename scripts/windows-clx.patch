@@ -1,0 +1,16 @@
+SBCL 2.6.11 diagnoses the stale four-argument declaration. Match both
+default-keysym-index and the funcall in keycode->character.
+--- a/translate.lisp
++++ b/translate.lisp
+@@ -444,7 +444,3 @@
+   ;; keysym-index defaults to the result of keysym-index-function which
+-  ;; is called with the following parameters:
+-  ;; (char0 state caps-lock-p keysyms-per-keycode)
+-  ;; where char0 is the "character" object associated with keysym-index 0 and
+-  ;; caps-lock-p is non-nil when the keysym associated with the lock
+-  ;; modifier is for caps-lock.
++  ;; is called with (display keycode state).
+   ;; STATE can also used for setting character attributes.
+@@ -456 +452 @@
+-	   (type (or null (function (base-char card16 generalized-boolean card8) card8))
++	   (type (or null (function (display card8 card16) card8))

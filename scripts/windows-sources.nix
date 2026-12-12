@@ -24,7 +24,12 @@ let
   sourceFor = p:
     # The nixpkgs libffi variant is a second copy of CFFI, patched for the
     # build host's headers. Use one unmodified source tree for Windows.
-    if p.pname == "cffi-libffi" then cffi.src else p.src;
+    if p.pname == "cffi-libffi" then cffi.src
+    else if p.pname == "clx" then pkgs.applyPatches {
+      name = "clx-windows-sources";
+      src = p.src;
+      patches = [ ./windows-clx.patch ];
+    } else p.src;
   sources = lib.unique (map sourceFor packages);
   sdl = pkgs.applyPatches {
     name = "cl-sdl3-windows-sources";
@@ -36,7 +41,7 @@ let
     lockSha256 = builtins.hashFile "sha256" (root + "/flake.lock");
     mcclimRevision = flake.inputs.mcclim.rev;
     clSdl3Revision = flake.inputs.cl-sdl3.rev;
-    patches = [ "cl-sdl3-no-mixer.patch" "windows-cl-sdl3.patch" ];
+    patches = [ "cl-sdl3-no-mixer.patch" "windows-cl-sdl3.patch" "windows-clx.patch" ];
     packages = map (p: {
       name = p.pname;
       version = p.version or "unknown";
