@@ -14,14 +14,16 @@ notices such a change.")
 
 (defmethod terrain:world-source-recipe ((source luvcraft-world-source))
   (let ((domain (terrain:world-source-domain source)))
-    (list :luvcraft-little-world +luvcraft-generator-version+
+    (list* :luvcraft-little-world +luvcraft-generator-version+
           :seed (luvcraft-world-source-seed source)
           :relief (luvcraft-world-source-relief source)
           :height (luvcraft-world-source-height source)
           :little-class (luvcraft-world-source-little-class source)
           :offset (luvcraft-world-source-offset source)
           :domain (list (luft:world-domain-x-bits domain)
-                        (luft:world-domain-y-bits domain)))))
+                        (luft:world-domain-y-bits domain))
+          (when (luvcraft-world-source-homeland source)
+            (list :homeland (luvcraft-world-source-homeland source))))))
 
 (defun luvcraft-fingerprint-chunk-keys (source radius)
   "The Luft chunk keys within RADIUS chunks of the one holding Luvcraft's

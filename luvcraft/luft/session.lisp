@@ -243,15 +243,16 @@ the order the host first saw it act."
 
 (defun world-wire-recipe (source)
   "SOURCE's recipe for the wire: its generator, version, seed, and parameters."
-  (destructuring-bind (generator version &key seed relief height little-class offset domain)
+  (destructuring-bind (generator version &key seed relief height little-class offset domain homeland)
       (terrain:world-source-recipe source)
     (wire:make-recipe
      :generator (string-downcase (symbol-name generator)) :version version :seed seed
-     :parameters (list :relief relief :height height
+     :parameters (list* :relief relief :height height
                        :little-class (format nil "~A::~A"
                                              (package-name (symbol-package little-class))
                                              (symbol-name little-class))
-                       :offset offset :domain domain))))
+                       :offset offset :domain domain
+                       (when homeland (list :homeland homeland))))))
 
 (defun recipe-little-class (name)
   "The little-world class a recipe names, refusing anything else."
@@ -739,11 +740,11 @@ set installed at its watermark, and the remap of the host's vocabulary."
       (error "The host's world is ~A version ~D; this image raises luvcraft-little-world ~D."
              (wire:recipe-generator recipe) (wire:recipe-version recipe)
              game::+luvcraft-generator-version+))
-    (destructuring-bind (&key relief height little-class offset domain) parameters
+    (destructuring-bind (&key relief height little-class offset domain homeland) parameters
       (declare (ignore domain))
       (let* ((seed (wire:recipe-seed recipe))
              (little (make-instance (recipe-little-class little-class)
-                                    :seed seed :relief relief))
+                                    :seed seed :relief relief :homeland homeland))
              (block-world (luvcraft::make-block-world
                            :id (list :little-world seed) :chunk-width 16 :chunk-height height
                            :chunk-depth 16 :source little))

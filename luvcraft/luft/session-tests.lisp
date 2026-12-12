@@ -14,9 +14,10 @@ with collision for COLLISION-KEYS."
 
 (defparameter *session-chunk* (luft:chunk-key-at 1024 1024))
 
-(defun session-test-world ()
+(defun session-test-world (&optional homeland)
   "A small host world with one resident chunk and its player Ada."
-  (let* ((block-world (luvcraft:make-empty-little-block-world :seed 291 :chunk-height 16))
+  (let* ((block-world (luvcraft:make-empty-little-block-world :seed 291 :chunk-height 16
+                       :relief (if homeland :biomes :alpine) :homeland homeland))
          (source (game:luvcraft-world-luft-source block-world))
          (world (host:make-luvcraft-world
                  :block-world block-world
@@ -109,9 +110,9 @@ and their resident chunk hashes are equal."
        (equal (terrain:streaming-scene-chunk-hash (host:world-scene host) *session-chunk*)
               (terrain:streaming-scene-chunk-hash (host:world-scene guest) *session-chunk*))))
 
-(defmacro with-host ((world session network) &body body)
+(defmacro with-host ((world session network &optional homeland) &body body)
   `(let* ((,network (luvcraft.wire.net:make-loopback-network))
-          (,world (session-test-world))
+          (,world (session-test-world ,homeland))
           (,session (host:host-luvcraft-world ,world (host:find-world-player ,world "ada")
                                               :loopback ,network :name "host")))
      (unwind-protect (progn ,@body)
@@ -122,6 +123,17 @@ and their resident chunk hashes are equal."
   (multiple-value-bind (world player guest pose) (join-while-pumping session network identity name)
     (make-resident (host:world-scene world) (list *session-chunk*))
     (values world player guest pose)))
+
+(define-test guests-generate-the-preserved-meadow-in-a-biome-world
+  (let ((homeland '(:meadow-height 16 :blend 120 :boxes ((-51 -100 123 70)))))
+    (with-host (world session network homeland)
+      (multiple-value-bind (guest-world player guest) (join-resident session network "bea" "Bea")
+        (declare (ignore player))
+        (unwind-protect
+             (progn
+               (is equal homeland (game::luvcraft-world-source-homeland (host:world-source guest-world)))
+               (true (worlds-agree-p world guest-world 0)))
+          (host:close-world-session guest))))))
 
 (defun applied-p (guest host-world)
   "Whether GUEST has every reply it asked for and stands at HOST-WORLD's head.
