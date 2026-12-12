@@ -348,8 +348,14 @@
     ;; A prior pose belongs to this presentation, not a shared model or the
     ;; current pose. Temporal reconstruction must see the animal's motion.
     (incf (aref data 4) 1.0)
-    (let ((previous (host::creature-figure-vertices data t)))
-      (true (< (abs (- (- (aref previous 0) (aref actual 0)) 1.0)) 0.0002)))))
+    (setf (aref data 10) 1.0 (aref data 11) 0.0)
+    (let ((positions (nth-value 1 (host::creature-figure-vertices data))))
+      ;; The first corner is (-hx,-hy,-hz). A quarter turn maps X,Z to Z,-X.
+      (is = (* 360 12) (length positions))
+      (is = (+ 1024.0 (aref actual 0)) (aref positions 0))
+      (is = (- (aref data 4) (aref data 13)) (aref positions 4))
+      (is = (+ (aref data 5) (aref data 12)) (aref positions 5))
+      (is = (- (aref data 6) (aref data 14)) (aref positions 6)))))
 
 (define-test quiet-game-status-follows-the-world-clock
   (let ((viewer (allocate-instance (find-class 'host:luvcraft-viewer)))

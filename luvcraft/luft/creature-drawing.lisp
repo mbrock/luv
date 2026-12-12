@@ -213,31 +213,57 @@
   (loop for base from 0 below (length data) by render::+figure-scalar-count+
         count (= 4.0 (aref data (+ base 15)))))
 
-(defun creature-figure-vertices (data &optional previous-p)
-  "Expand kind 4 through the original box emitter, including atlas UV scale.
-Lane 19 is the original tile identity, not a sampled or averaged colour."
-  (let ((box-count (%count-creature-figures data)))
-    (when (zerop box-count)
-      (return-from creature-figure-vertices
-        (make-array 0 :element-type 'single-float :fill-pointer 0)))
-    (let ((vertices (make-array (* box-count 36 luvcraft::+block-mesh-floats-per-vertex+)
-                                :element-type 'single-float :fill-pointer 0)))
-      (loop for base from 0 below (length data) by render::+figure-scalar-count+
-            when (= 4.0 (aref data (+ base 15))) do
-              (let ((animal (make-instance
-                             'luvcraft::turtle
-                             :position (let ((pose (+ base (if previous-p 4 0))))
-                                         (vec3:make-vec3 (- (aref data pose) 1024.0)
-                                                         (aref data (+ pose 2))
-                                                         (- (aref data (+ pose 1)) 1024.0)))
-                             :yaw (let ((heading (+ base (if previous-p 10 8))))
-                                    (atan (aref data heading) (aref data (1+ heading)))))))
-                (luvcraft::emit-critter-box
-                 vertices animal 0.0 0.0 0.0
-                 (aref data (+ base 12)) (aref data (+ base 14)) (aref data (+ base 13))
-                 (luvcraft::block-atlas-tile-at-offset (round (aref data (+ base 19))))
-                 (aref data (+ base 23)) 0.0)))
-      vertices)))
+(defun creature-figure-vertices (data &optional (box-count (%count-creature-figures data)))
+  "Return block vertices and the paired Luft positions for motion reconstruction.
+Emit each distinct box in local coordinates once per upload, preserving the
+original atlas UVs and winding. Only positions need both poses."
+  (declare (type (simple-array single-float (*)) data))
+  (let* ((templates (make-hash-table :test 'equal))
+         (origin (make-instance 'luvcraft::turtle))
+         (stride luvcraft::+block-mesh-floats-per-vertex+)
+         (vertices (make-array (* box-count 36 stride) :element-type 'single-float))
+         (positions (make-array (* box-count 36 12) :element-type 'single-float :initial-element 0.0))
+         (gain (sqrt luft.render.shaders::*voxel-light-gain*))
+         (v 0) (p 0))
+    (declare (type fixnum v p))
+    (loop for base from 0 below (length data) by render::+figure-scalar-count+
+          when (= 4.0 (aref data (+ base 15))) do
+            (let* ((hx (aref data (+ base 12))) (hy (aref data (+ base 14)))
+                   (hz (aref data (+ base 13))) (tile (round (aref data (+ base 19))))
+                   (key (list hx hy hz tile))
+                   (box (or (gethash key templates)
+                            (setf (gethash key templates)
+                                  (luvcraft::emit-critter-box
+                                   (make-array (* 36 stride) :element-type 'single-float :fill-pointer 0)
+                                   origin 0.0 0.0 0.0 hx hy hz
+                                   (luvcraft::block-atlas-tile-at-offset tile) 1.0 0.0))))
+                   (s (aref data (+ base 8))) (c (aref data (+ base 9)))
+                   (old-s (aref data (+ base 10))) (old-c (aref data (+ base 11))))
+              (replace vertices box :start1 v)
+              (dotimes (corner 36)
+                ;; Block vertices are Y-up and centred on the old world origin.
+                (let* ((x (aref vertices v)) (y (aref vertices (+ v 1))) (z (aref vertices (+ v 2)))
+                       (nx (aref vertices (+ v 6))) (nz (aref vertices (+ v 8)))
+                       (wx (+ (- (aref data base) 1024.0) (* c x) (* s z)))
+                       (wy (+ (aref data (+ base 2)) y))
+                       (wz (+ (- (aref data (+ base 1)) 1024.0) (- (* c z) (* s x)))))
+                  (setf (aref vertices v) wx (aref vertices (+ v 1)) wy (aref vertices (+ v 2)) wz
+                        (aref vertices (+ v 6)) (+ (* c nx) (* s nz))
+                        (aref vertices (+ v 8)) (- (* c nz) (* s nx))
+                        (aref vertices (+ v 9)) (aref data (+ base 23))
+                        (aref positions p) (+ 1024.0 wx)
+                        (aref positions (+ p 1)) (+ 1024.0 wz)
+                        (aref positions (+ p 2)) wy
+                        (aref positions (+ p 4))
+                        (+ 1024.0 (+ (- (aref data (+ base 4)) 1024.0) (* old-c x) (* old-s z)))
+                        (aref positions (+ p 5))
+                        (+ 1024.0 (+ (- (aref data (+ base 5)) 1024.0) (- (* old-c z) (* old-s x))))
+                        (aref positions (+ p 6)) (+ (aref data (+ base 6)) y))
+                  (dotimes (channel 3)
+                    (setf (aref positions (+ p 8 channel)) (* gain (aref data (+ base 20 channel)))))
+                  (incf v stride)
+                  (incf p 12)))))
+    (values vertices positions)))
 
 (defun %ensure-creature-storage (drawing binding box-count)
   (let ((needed (max 64 box-count)))
@@ -297,29 +323,10 @@ Lane 19 is the original tile identity, not a sampled or averaged colour."
       (setf (creature-count binding) 0)
       (return-from render::upload-figure-instances))
     (%ensure-creature-storage drawing binding box-count)
-    (let* ((vertices (creature-figure-vertices data))
-           (previous (creature-figure-vertices data t))
-           (positions (make-array (* (/ (length vertices) 14) 12) :element-type 'single-float
-                                                                  :initial-element 0.0)))
-      (setf (creature-count binding) (/ (length vertices) luvcraft::+block-mesh-floats-per-vertex+))
-      (loop for vertex from 0 below (length vertices) by 14
-            for target from 0 by 12 do
-              (loop for source in (list vertices previous) for base from target by 4 do
-                (setf (aref positions base) (+ 1024.0 (aref source vertex))
-                      (aref positions (+ base 1)) (+ 1024.0 (aref source (+ vertex 2)))
-                      (aref positions (+ base 2)) (aref source (+ vertex 1))
-                      (aref positions (+ base 3)) 0.0)))
-      (loop with target = 0
-            for base from 0 below (length data) by render::+figure-scalar-count+
-            when (= 4.0 (aref data (+ base 15))) do
-              (dotimes (vertex 36)
-                (loop for channel below 3 do
-                  (setf (aref positions (+ target 8 channel))
-                        (* (sqrt luft.render.shaders::*voxel-light-gain*) (aref data (+ base 20 channel)))))
-                (incf target 12)))
-      (when (plusp (length vertices))
-        (luv:write-buffer (creature-vertices binding) vertices)
-        (luv:write-buffer (creature-positions binding) positions)))))
+    (multiple-value-bind (vertices positions) (creature-figure-vertices data box-count)
+      (setf (creature-count binding) (* box-count 36))
+      (luv:write-buffer (creature-vertices binding) vertices)
+      (luv:write-buffer (creature-positions binding) positions))))
 
 (defun creature-frame-uniforms (data)
   "Translate the current Luft camera/light ABI, never recompute another sun map."
