@@ -144,7 +144,9 @@
   (uiop:with-temporary-file (:pathname world :type "world")
     (delete-file world)
     (dotimes (pass 2)
-      (let* ((viewer (luvcraft.luft.game:play
+      ;; A single software Vulkan frame can exceed the interactive timeout.
+      (let* ((luv:*canvas-dispatch-timeout* 30.0)
+             (viewer (luvcraft.luft.game:play
                       :provider (or provider luv:*gpu-provider*)
                       :pathname world :width 640 :height 480))
              (canvas (luft.render:viewer-canvas viewer))

@@ -44,6 +44,8 @@ if ! env -i PATH=/usr/bin:/bin HOME="$temporary/home" \
       grep -q "Invalid luvcraft arguments" invalid.log
     fi
     export SDL_VIDEODRIVER=x11
+    # Mesa otherwise looks up /root under --map-root-user.
+    export MESA_SHADER_CACHE_DIR="$HOME/.cache"
     export VK_DRIVER_FILES="/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json"
     test -r "$VK_DRIVER_FILES"
     timeout 300 "$bundle" --vulkan-smoke-test "$2/frame.png"

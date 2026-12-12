@@ -98,7 +98,8 @@ Checkpoint every AUTOSAVE seconds and on exit."
                      (t (error "Unknown option ~A." option)))))
     ;; Signal handlers only request shutdown. Finish the current tick and
     ;; perform all I/O on the simulation thread, outside the interrupt.
+    #+unix
     (flet ((stop-server (&rest ignored) (declare (ignore ignored)) (setf stop t)))
       (sb-sys:enable-interrupt sb-unix:sigterm #'stop-server)
-      (sb-sys:enable-interrupt sb-unix:sigint #'stop-server)
-      (apply #'run-server :stop-p (lambda (session) (declare (ignore session)) stop) options))))
+      (sb-sys:enable-interrupt sb-unix:sigint #'stop-server))
+    (apply #'run-server :stop-p (lambda (session) (declare (ignore session)) stop) options)))
