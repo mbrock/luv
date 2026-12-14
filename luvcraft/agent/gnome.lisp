@@ -461,9 +461,26 @@ provider was already installed."
 
 (defgeneric choose-dialogue-follow (gnome))
 
+(defgeneric dialogue-account (gnome)
+  (:method (gnome) (openai:account-state)))
+
+(defun dialogue-ready-p (state)
+  (member state '(nil :connected :api-key)))
+
+(defun account-action (state)
+  (case state
+    ((:disconnected :api-key) :login)
+    (:login :cancel)
+    (:connected :logout)))
+
 (defun submit-dialogue (gnome session)
   (let ((approval (embodied-agent-pending-approval gnome))
         (prompt (string-trim " " (gnome-draft gnome))))
+    (unless approval
+      (let ((state (first (dialogue-account gnome))))
+        (unless (dialogue-ready-p state)
+          (when (eq state :disconnected) (openai:change-account :login))
+          (return-from submit-dialogue nil))))
     (setf (gnome-draft gnome) "")
     (cond (approval
            (unless (string= prompt "") (steer-tool-approval approval prompt)))
@@ -486,12 +503,20 @@ provider was already installed."
        (approve-tool-approval approval))
       ((and approval (member :control modifiers) (eq key :n))
        (deny-tool-approval approval "The player declined this possible world."))
+      ((and (not approval) (not (dialogue-ready-p (first (dialogue-account gnome))))
+            (not (member key '(:escape :tab :return :keypad-enter :f2 :f3 :f4))))
+       nil)
       (t
        (case key
          ((:escape :tab)
           (luvcraft:unfocus-luvcraft-session session))
          ((:return :keypad-enter)
           (submit-dialogue gnome session))
+         ((:f3 :f4)
+          (unless (or approval modifiers (luv:canvas-key-event-repeat-p event))
+            (let ((state (first (dialogue-account gnome))))
+              (cond ((eq key :f3) (openai:change-account (account-action state)))
+                    ((eq state :disconnected) (openai:change-account :api-key))))))
          (:f2
           (when (and (null modifiers) (not (luv:canvas-key-event-repeat-p event))
                      (dialogue-follow-label gnome))
@@ -624,8 +649,7 @@ candidate that loses to release or another publication is detached and closed."
            (check-type candidate world-agent)
            ;; A restored agent picks its conversation up where it was saved.
            (unless (openai:agent-response-id candidate)
-             (setf (openai:agent-response-id candidate)
-                   (embodied-agent-saved-conversation presence)))
+             (openai:restore-conversation candidate (embodied-agent-saved-conversation presence)))
            (setf (world-agent-presence candidate) presence
                  observer (make-gnome-observer presence))
            (add-agent-observer candidate observer)
@@ -891,6 +915,7 @@ candidate that loses to release or another publication is detached and closed."
              :said (if thinking-p nil answer)
              :thinking (and thinking-p (animation-phase 0.35 4))
              :proposal proposal-p
+             :account (unless proposal-p (dialogue-account gnome))
              :follow (dialogue-follow-label gnome)
              :draft draft
              :caret (animation-phase 0.53 2)))
@@ -951,13 +976,22 @@ candidate that loses to release or another publication is detached and closed."
 (defun paper-dialogue-p (view)
   (and (getf view :focused) (not (getf view :proposal))))
 
-(defun map-dialogue-actions (frame follow function)
+(defun map-dialogue-actions (frame view function)
   "Paint and hit test against the same logical rectangles."
-  (let ((w (dialogue-panel-width frame)) (h (dialogue-panel-height frame)))
+  (let ((w (dialogue-panel-width frame)) (h (dialogue-panel-height frame))
+        (follow (getf view :follow)) (state (first (getf view :account))))
     (when follow
       (funcall function :follow follow "F2" :affirm (- w 264) 14 (- w 114) 54))
     (funcall function :close "Close" "Esc" :inset (- w 106) 14 (- w 14) 54)
-    (funcall function :send "Send" "Enter" :discuss (- w 125) (- h 57) (- w 14) (- h 15))))
+    (case state
+      (:disconnected
+       (funcall function :login "Continue with ChatGPT" "F3" :forest 14 (- h 57) (- w 160) (- h 15))
+       (funcall function :api-key "Use API key" "F4" :inset (- w 152) (- h 57) (- w 14) (- h 15)))
+      (:login (funcall function :cancel "Cancel" "F3" :inset (- w 128) (- h 57) (- w 14) (- h 15)))
+      (:connected (funcall function :logout "Sign out" "F3" :inset (- w 135) 64 (- w 14) 100))
+      (:api-key (funcall function :login "Continue with ChatGPT" "F3" :inset (- w 250) 64 (- w 14) 100)))
+    (when (dialogue-ready-p state)
+      (funcall function :send "Send" "Enter" :discuss (- w 125) (- h 57) (- w 14) (- h 15)))))
 
 (defun draw-paper-dialogue (pane frame view)
   (let* ((gnome (dialogue-gnome frame))
@@ -965,19 +999,35 @@ candidate that loses to release or another publication is detached and closed."
          (portrait (dialogue-portrait gnome))
          (body (make-text-style :sans-serif :roman (mcluv:ui-text-size :body)))
          (caption (make-text-style :sans-serif :roman (mcluv:ui-text-size :caption)))
+         (account (getf view :account))
+         (state (first account))
+         (ready (dialogue-ready-p state))
          (asked (getf view :asked)) (said (getf view :said))
          (lines (and said (wrap-to-width pane said body (- width 34))))
-         (visible (if (> (length lines) *dialogue-said-lines*)
-                      (cons "…" (last lines (1- *dialogue-said-lines*))) lines))
+         (limit (if account 4 *dialogue-said-lines*))
+         (visible (if (> (length lines) limit)
+                      (cons "…" (last lines (1- limit))) lines))
          (thinking (getf view :thinking))
          (draft (getf view :draft))
-         (y 68)
+         (y (if account 110 68))
          (height (+ y (if asked 20 0) (if thinking 23 (* 21 (length visible))) 62)))
     (setf (dialogue-panel-height frame) height)
     (mcluv:draw-ui-panel pane 0 0 width height)
     (when portrait (draw-pattern* pane portrait 10 5))
     (draw-text* pane (string-capitalize (getf view :name)) (if portrait 76 16) 33
                 :align-y :center :ink (mcluv:ui-ink :text) :text-face :bold :text-size (mcluv:ui-text-size :heading))
+    (when account
+      (let ((label (case state
+                     (:connected (format nil "ChatGPT~@[ · ~A~]" (second account)))
+                     (:api-key "API billing")
+                     (:login "Finish signing in with ChatGPT in your browser.")
+                     (:logout "Signing out…")
+                     (:cancelling "Cancelling sign-in…")
+                     (:disconnected (or (second account) "Use your ChatGPT plan or a separately billed API key."))
+                     (t "Checking ChatGPT…"))))
+        (draw-text* pane (fit-to-width pane label caption
+                                       (- width (case state (:connected 155) (:api-key 270) (t 32))))
+                    16 82 :align-y :center :text-style caption :ink (mcluv:ui-ink :muted))))
     (when asked
       (draw-text* pane (fit-to-width pane (format nil "You: ~A" asked) caption (- width 34))
                   16 y :align-y :top :text-style caption :ink (mcluv:ui-ink :muted))
@@ -988,7 +1038,8 @@ candidate that loses to release or another publication is detached and closed."
       (draw-text* pane (fit-to-width pane line body (- width 34)) 16 y
                   :align-y :top :text-style body :ink (mcluv:ui-ink :text))
       (incf y 21))
-    (let* ((center (- height 36))
+    (when ready
+     (let* ((center (- height 36))
            (available (- width 177))
            (shown (loop for start from 0 to (length draft) for tail = (subseq draft start)
                         when (<= (text-size pane tail :text-style body) available) return tail)))
@@ -998,9 +1049,9 @@ candidate that loses to release or another publication is detached and closed."
                   :align-y :center :text-style body :ink (mcluv:ui-ink (if (equal draft "") :muted :text)))
       (when (zerop (getf view :caret))
         (let ((x (+ 26 (text-size pane shown :text-style body))))
-          (draw-rectangle* pane x (- center 9) (+ x 2) (+ center 9) :ink (mcluv:ui-ink :accent)))))
+          (draw-rectangle* pane x (- center 9) (+ x 2) (+ center 9) :ink (mcluv:ui-ink :accent))))))
     (map-dialogue-actions
-     frame (getf view :follow)
+     frame view
      (lambda (key label shortcut role left top right bottom)
        (mcluv:draw-ui-action pane left top right bottom label shortcut role :hovered (eq key (dialogue-hover frame)))))))
 
@@ -1129,7 +1180,7 @@ candidate that loses to release or another publication is detached and closed."
       (let* ((frame (mcluv:widget-overlay-frame overlay))
              (x (* (first uv) *dialogue-width*)) (y (* (second uv) *dialogue-height*)))
         (map-dialogue-actions
-         frame (dialogue-follow-label (dialogue-gnome frame))
+         frame (dialogue-visible-state overlay)
          (lambda (key label shortcut role left top right bottom)
            (declare (ignore label shortcut role))
            (when (and (<= left x right) (<= top y bottom))
@@ -1149,6 +1200,7 @@ candidate that loses to release or another publication is detached and closed."
                    (eq :left (luv:canvas-pointer-event-button event)))
           (case key
             (:close (luvcraft:unfocus-luvcraft-session session))
+            ((:login :logout :cancel :api-key) (openai:change-account key))
             (:follow (choose-dialogue-follow gnome))
             (:send (when (plusp (length (string-trim " " (gnome-draft gnome))))
                      (submit-dialogue gnome session) (repaint-gnome-dialogue gnome))))))))

@@ -136,7 +136,7 @@ its developer presentation. Keep answers short and prefer acting through tools."
               (commands *viewer-agent-commands*)
               (instructions *viewer-agent-instructions*)
               (reasoning-summary "auto") reasoning-effort
-              (api-key (viewer-openai-api-key viewer)))
+              (api-key (lambda () (viewer-openai-api-key viewer))))
   "Open and attach VIEWER's environment-level agent.
 
 Call this from SLY or another worker, never from a canvas command: opening a

@@ -55,6 +55,7 @@ run: luvcraft
 	./build/luvcraft
 
 test: sly-client
+	@python3 -B -m unittest discover -s openai/tests
 	+@$(MAKE) --no-print-directory -j4 parinfer-check sly-build-lock-check dev-environment-check typst-prty-test $(TEST_TARGET)
 
 test-suite:

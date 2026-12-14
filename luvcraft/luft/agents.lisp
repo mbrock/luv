@@ -131,7 +131,7 @@ from; NIL for the world's owner (company.lisp).")
                              (floor (vec3:vec3-y p)) (floor (+ 0.01 (vec3:vec3-z p)))))
           :facing-yaw (atan (terrain:character-heading-x character)
                             (terrain:character-heading-y character))
-          :conversation (or (and provider (openai:agent-response-id provider))
+          :conversation (or (and provider (openai:agent-conversation provider))
                             (inhabitant-conversation inhabitant))
           :asked (inhabitant-asked inhabitant) :said (inhabitant-said inhabitant))))
 
@@ -245,12 +245,12 @@ immediate. Never claim an error succeeded. Keep replies short.")
   (let ((agent (apply #'luv.application-agent:make-application-agent
                 :class 'inhabitant-agent :application viewer
                 :initargs (list :inhabitant inhabitant)
-                :api-key (render::viewer-openai-api-key viewer)
+                :api-key (lambda () (render::viewer-openai-api-key viewer))
                 (inhabitant-provider-options viewer inhabitant))))
-    (setf (openai:agent-response-id agent) (inhabitant-conversation inhabitant))
+    (openai:restore-conversation agent (inhabitant-conversation inhabitant))
     agent))
 
-(defvar *inhabitant-provider-factory* #'open-inhabitant-provider
+(defvar *inhabitant-provider-factory* 'open-inhabitant-provider
   "Provider seam: tests replace only the network, not turns, tools or bodies.")
 
 (defgeneric prepare-inhabitant-provider (inhabitant provider)
@@ -517,7 +517,7 @@ it.  APPLICATION, when given, is where its tools run: the wakeups go there."
         (sb-thread:with-mutex ((inhabitant-lock inhabitant))
           ;; The next provider picks up the conversation where this one was.
           (setf (inhabitant-conversation inhabitant)
-                (or (openai:agent-response-id provider) (inhabitant-conversation inhabitant))
+                (or (openai:agent-conversation provider) (inhabitant-conversation inhabitant))
                 (inhabitant-provider inhabitant) nil
                 (inhabitant-heard-turn inhabitant) nil))))))
 

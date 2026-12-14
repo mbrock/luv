@@ -13,6 +13,8 @@ and client function tools expressed as CLOS objects."
   :components ((:module "openai"
                 :serial t
                 :components ((:file "package")
+                             (:static-file "chatgpt.py")
+                             (:file "account" :depends-on ("chatgpt.py"))
                              (:file "agent"))))
   :in-order-to ((test-op (test-op "openai/test"))))
 

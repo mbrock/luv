@@ -410,6 +410,7 @@
             inherit system;
             overlays = [ nix-wpe-webkit.overlays.default ];
           };
+          python = pkgs.python3.withPackages (p: [ p.pyjwt p.cryptography ]);
           developmentPackages = [
             pkgs.bashInteractive
             lisp
@@ -421,7 +422,7 @@
             pkgs.libffi
             pkgs.harfbuzz
             pkgs.mesa
-            pkgs.python3
+            python
             pkgs.nodejs # Execute ParenScript browser parity tests.
             pkgs.pkg-config
             pkgs.qrencode
@@ -456,7 +457,7 @@
             pkgs.libffi
             pkgs.harfbuzz
             pkgs.mesa
-            pkgs.python3
+            python
             pkgs.nodejs # Execute ParenScript browser parity tests.
             pkgs.pkg-config
             pkgs.sdl3
@@ -638,7 +639,7 @@
           };
         in
         {
-          inherit pkgs wpePkgs sbcl sbcl268 lisp clSdl3WithoutMixer;
+          inherit pkgs wpePkgs sbcl sbcl268 lisp clSdl3WithoutMixer python;
           inherit developmentClosure developmentPackages developmentEnvironment;
           inherit slimDevelopmentClosure slimDevelopmentPackages slimDevelopmentEnvironment;
           inherit applicationClosure applicationPackages applicationEnvironment;
@@ -676,6 +677,10 @@
             pkgs.bashInteractive
             pkgs.coreutils
             environment.ffmpeg
+          ] ++ lib.optionals (name == "luvcraft") [
+            environment.python
+          ] ++ lib.optionals (name == "luvcraft" && pkgs.stdenv.hostPlatform.isLinux) [
+            pkgs.xdg-utils
           ] ++ lib.optionals (name == "luvland") [
             # Luvland opens a foot window as its first client.
             pkgs.foot

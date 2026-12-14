@@ -52,6 +52,22 @@ by default. Press `Enter` to open the metabar, expand **geometry**, and toggle
 reducing view distance. `./sly play` and `build/luvcraft` use this host;
 `./sly play luvcraft-old` keeps the original renderer available.
 
+Press `T` to talk to a companion. Choose **Continue with ChatGPT** and
+approve Luv in your system browser, then return to the conversation.
+This uses [your eligible ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source/),
+subject to its model and usage limits. **Sign out** removes the local tokens.
+Luv keeps one registration under `$XDG_CONFIG_HOME/luv/chatgpt` (by default
+`~/.config/luv/chatgpt`). Nix supplies Python 3, PyJWT and cryptography;
+non-Nix builds need these on the host. Linux uses `xdg-open`.
+
+ChatGPT requests use `store: false`. The world save includes the last 24
+exchanges as plain text, so treat shared saves as conversation history.
+Tool results and images stay out of saves. Multiplayer guests talk through
+the host's account. **Use API key** opts into separate API billing for this
+session using `OPENAI_API_KEY` or the lobby key. This mode continues stored
+responses, including older saves. Luv never switches to API billing on a
+ChatGPT error. Lisp callers can still pass an explicit `:api-key`.
+
 Press `I` for the picture-first inventory: arrow keys browse six large material
 cards, `Enter` adds to your six-block building kit, and `Esc` returns to play.
 Move up from the first row to choose a category, or use the wheel and page

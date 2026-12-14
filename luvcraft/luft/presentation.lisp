@@ -568,6 +568,12 @@ Hands and triangle-based creatures use independent render paths. #O9H3CW")
 (defmethod luvcraft.agent::dialogue-portrait ((agent luft-companion))
   (getf *companion-portraits* (inhabitant-kind (presented-inhabitant agent))))
 
+(defmethod luvcraft.agent::dialogue-account ((agent luft-companion))
+  ;; Guests and alternate providers need no local OpenAI credentials.
+  (when (and (not (inhabitant-mirror-p (presented-inhabitant agent)))
+             (eq *inhabitant-provider-factory* 'open-inhabitant-provider))
+    (call-next-method)))
+
 (defmethod luvcraft.agent::dialogue-follow-label ((agent luft-companion))
   (let ((viewer (luvcraft.agent::gnome-session agent)))
     (if (equal (following-player (presented-inhabitant agent)) (player-id (viewer-local-player viewer)))

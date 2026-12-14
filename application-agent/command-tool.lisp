@@ -271,7 +271,7 @@
 
 (defun make-application-agent
     (&key application model commands instructions reasoning-summary
-       reasoning-effort service-tier (api-key (openai:default-api-key))
+       reasoning-effort service-tier (api-key #'openai:default-api-key)
        (class 'application-agent) initargs)
   "Open a provider-backed CLASS attached to APPLICATION and COMMANDS."
   (unless application

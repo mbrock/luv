@@ -91,6 +91,9 @@ object represented as a CL-JSON alist.  Specialize CALL-TOOL for behavior."))
    (service-tier :initarg :service-tier :initform nil
                  :reader agent-service-tier)
    (socket :initarg :socket :initform nil :accessor agent-socket)
+   (account :initform nil :accessor agent-account)
+   (chatgpt-p :initform nil :initarg :chatgpt-p :accessor agent-chatgpt-p)
+   (history :initform nil :accessor agent-history)
    (url :initarg :url :initform nil :reader agent-url)
    (api-key :initarg :api-key :initform nil :reader agent-api-key)
    (connected-at :initform nil :accessor agent-connected-at)
@@ -107,11 +110,9 @@ object represented as a CL-JSON alist.  Specialize CALL-TOOL for behavior."))
    (pending-round :initform nil :accessor agent-pending-round)
    (response-id :initform nil :accessor agent-response-id))
   (:documentation
-   "One persistent Responses conversation over a WebSocket connection.  Turns
-are serialized; the websocket reader only queues events, so tools run in the
-caller's thread.  The conversation outlives its connection: RESPONSE-ID names
-the last cleanly finished turn, and a turn that finds the connection gone or
-old opens a fresh one and continues from there."))
+   "One serialized Responses conversation. The WebSocket reader only queues
+events, so tools run in the caller's thread. ChatGPT replays local dialogue;
+API keys resume the last completed response by ID."))
 
 (defgeneric handle-agent-event (agent event)
   (:documentation
@@ -157,10 +158,39 @@ answer."
         :report "Supply an API key for this connection."
         (setf key value)))))
 
+(defun responses-url () "wss://api.openai.com/v1/responses")
+
+(defun select-agent-account (agent)
+  ;; An explicit key pins the connection. A key provider is only consulted
+  ;; when the player has opted into API billing in the dialogue.
+  (when (functionp (agent-api-key agent))
+    (let ((account *account*))
+      (unless (eq account (agent-account agent))
+        (let ((chatgpt (not (eq :api-key (first account)))))
+          (unless (eq chatgpt (agent-chatgpt-p agent))
+            (setf (agent-response-id agent) nil (agent-pending-round agent) nil
+                  (agent-history agent) nil))
+          (setf (agent-connected-at agent) nil (agent-account agent) account
+                (agent-chatgpt-p agent) chatgpt))))))
+
+(defun connection-credential (agent)
+  (let ((key (agent-api-key agent)))
+    (cond ((agent-chatgpt-p agent)
+           (unless (equal (agent-url agent) (responses-url))
+             (error 'agent-failed :detail "ChatGPT requires the OpenAI Responses endpoint."))
+           (let ((reply (ignore-errors (run-account-helper :token))))
+             (or (json-value reply :access-token)
+                 (progn
+                   (change-account :status)
+                   (error 'agent-failed :detail (or (json-value reply :error)
+                                                    "Continue with ChatGPT in the companion dialogue."))))))
+          ((functionp key) (ensure-api-key (funcall key)))
+          (t key))))
+
 (defun make-agent (&key model instructions tools reasoning-effort reasoning-summary
                      service-tier
-                     (url "wss://api.openai.com/v1/responses")
-                     (api-key (default-api-key))
+                     (url (responses-url))
+                     (api-key #'default-api-key)
                      (class 'agent) initargs)
   "Open one OpenAI Responses WebSocket connection.
 
@@ -169,7 +199,7 @@ The server protocol is experimental; URL is injectable so tests and local
 proxies can speak the same small protocol.  CLASS names the AGENT subclass
 to make, with INITARGS for its own slots, so an application can specialize
 HANDLE-AGENT-EVENT and CALL-TOOL on its own agent."
-  (setf api-key (ensure-api-key api-key))
+  (unless (functionp api-key) (setf api-key (ensure-api-key api-key)))
   (unless model
     (error 'openai-error :detail ":MODEL is required"))
   (let ((agent (apply #'make-instance class
@@ -178,6 +208,7 @@ HANDLE-AGENT-EVENT and CALL-TOOL on its own agent."
                       :reasoning-summary reasoning-summary :service-tier service-tier
                       :url url :api-key api-key initargs))
         (delays *reconnect-delays*))
+    (select-agent-account agent)
     (loop
       (handler-case (return (connect-agent agent))
         (connection-interrupted (condition)
@@ -195,7 +226,7 @@ old connection cannot end a turn on the new one."
   (let ((socket (websocket-driver:make-client
                  (agent-url agent)
                  :additional-headers
-                 `(("authorization" . ,(format nil "Bearer ~A" (agent-api-key agent)))
+                 `(("authorization" . ,(format nil "Bearer ~A" (connection-credential agent)))
                    ("content-type" . "application/json")))))
     (flet ((enqueue (event)
              (enqueue-agent-event agent event socket)))
@@ -323,23 +354,26 @@ hyphens), so compare keys in their punctuation-free spelling."
           tools))
 
 (defun response-create (agent input &optional (previous (agent-response-id agent)))
-  "A response.create event for INPUT, continuing from PREVIOUS, by default the
-agent's last finished turn: the server keeps the conversation under the
-previous response id, so each event carries only what is new."
+  "ChatGPT carries its own context. API keys can continue a stored response."
   (append
    (list (cons "type" "response.create")
          (cons "model" (agent-model agent))
          (cons "instructions" (agent-instructions agent))
          (cons "input" input))
-   (if previous (list (cons "previous_response_id" previous)) '())
-   (list
-         (cons "tools" (encoded-tools (agent-tools agent)))
-         (cons "tool_choice" "auto")
-         (cons "parallel_tool_calls" t)
-         (cons "stream" t))
-   (when (agent-reasoning-effort agent)
+   (if (agent-chatgpt-p agent)
+       (json-object "store" +json-false+)
+       (json-object "previous_response_id" previous))
+   (when (agent-tools agent)
+     (let ((tools (encoded-tools (agent-tools agent))))
+       (json-object "tools" (if (agent-chatgpt-p agent)
+                                (list (json-object "type" "namespace" "name" "luv"
+                                                   "description" "Luv commands" "tools" tools))
+                                tools)
+                    "tool_choice" "auto" "parallel_tool_calls" t)))
+   (json-object "stream" t)
+   (when (or (agent-chatgpt-p agent) (agent-reasoning-effort agent))
      (list (cons "include" #("reasoning.encrypted_content"))))
-   (if (agent-service-tier agent)
+   (if (and (not (agent-chatgpt-p agent)) (agent-service-tier agent))
        (list (cons "service_tier" (agent-service-tier agent)))
        '())
    (let ((reasoning (json-object "effort" (agent-reasoning-effort agent)
@@ -357,10 +391,16 @@ previous response id, so each event carries only what is new."
 (defgeneric send-json (agent object)
   (:documentation "Send OBJECT as one JSON message on AGENT's connection."))
 
+(defun check-agent-account (agent)
+  (when (and (agent-account agent) (not (eq (agent-account agent) *account*)))
+    (error 'agent-failed :detail "Account changed. Ask again.")))
+
 (defmethod send-json :before ((agent agent) object)
   (declare (ignore object))
   ;; A local tool can wait for its player longer than the socket lives.
-  (ensure-agent-connection agent))
+  (check-agent-account agent)
+  (ensure-agent-connection agent)
+  (check-agent-account agent))
 
 (defmethod send-json ((agent agent) object)
   (when (agent-closed-p agent)
@@ -434,6 +474,7 @@ previous response id, so each event carries only what is new."
   "Read one generation to completion before dispatching any local tool."
   (let ((text "") (reasoning "") (items '()) (text-items (make-hash-table :test #'equal)))
     (loop for event = (next-agent-event agent) do
+      (check-agent-account agent)
       (when (member (first event) '(:closed :transport-error))
         (error 'connection-interrupted :detail (rest event)))
       (let ((type (json-value event :type)))
@@ -477,8 +518,12 @@ previous response id, so each event carries only what is new."
       (handler-case
           (progn
             (handle-agent-event agent (json-object "type" "client.response.start"))
-            (send-json agent (response-create agent (response-round-input round)
-                                              (response-round-parent round)))
+            (send-json agent
+                       (response-create agent
+                                        (if (agent-chatgpt-p agent)
+                                            (append (agent-history agent) (response-round-replay round))
+                                            (response-round-input round))
+                                        (response-round-parent round)))
             (setf (agent-created-p agent) t)
             (return (receive-response agent)))
         (connection-interrupted (condition)
@@ -488,7 +533,7 @@ previous response id, so each event carries only what is new."
           (handle-agent-event agent (json-object "type" "client.response.retry"))
           (sleep (pop delays)))
         (agent-failed (condition)
-          (unless (and (response-round-parent round)
+          (unless (and (not (agent-chatgpt-p agent)) (response-round-parent round)
                        (consp (openai-error-detail condition))
                        (equal "previous_response_not_found"
                               (json-value (openai-error-detail condition) :code)))
@@ -507,16 +552,39 @@ previous response id, so each event carries only what is new."
     (cond
       ((equal type "function_call")
        (json-object "type" type "call_id" (json-value item :call-id)
+                    "namespace" (json-value item :namespace)
                     "name" (json-value item :name) "arguments" (json-value item :arguments)))
       ((equal type "message")
-       (json-object "role" "assistant" "content" (output-item-text item)))
+       (json-object "role" "assistant" "content" (output-item-text item)
+                    "phase" (json-value item :phase)))
       ((and (equal type "reasoning") (json-value item :encrypted-content))
        (json-object "type" type "summary" #()
                     "encrypted_content" (json-value item :encrypted-content))))))
 
+(defun agent-conversation (agent)
+  "Keep world saves small: dialogue only, never tool images or credentials."
+  (if (agent-chatgpt-p agent)
+      (when (agent-history agent)
+        (concatenate 'string "luv-chat:" (json-string (mapcar (lambda (item) (json-value item :content))
+                                                             (agent-history agent)))))
+      (agent-response-id agent)))
+
+(defun restore-conversation (agent saved)
+  (when saved
+    (cond ((uiop:string-prefix-p "luv-chat:" saved)
+           (when (agent-chatgpt-p agent)
+             (let ((lines (decode-json (subseq saved 9))))
+               (unless (and (listp lines) (evenp (length lines)) (every #'stringp lines))
+                 (error 'agent-failed :detail "Invalid saved dialogue."))
+               (setf (agent-history agent)
+                     (loop for line in lines for i from 0
+                           collect (json-object "role" (if (evenp i) "user" "assistant") "content" line))))))
+          ((not (agent-chatgpt-p agent)) (setf (agent-response-id agent) saved)))))
+
 (defun agent-turn (agent text)
   "Run each completed batch of tools once, retaining its results through reconnects."
   (sb-thread:with-mutex ((agent-turn-lock agent))
+    (select-agent-account agent)
     (let* ((user (user-input text))
            (pending (agent-pending-round agent))
            (round (if pending (copy-response-round pending)
@@ -532,11 +600,19 @@ previous response id, so each event carries only what is new."
             (setf text-output (append-string text-output words)
                   reasoning-output (append-string reasoning-output reasoning))
             (unless calls
+              (when (agent-chatgpt-p agent)
+                (setf (agent-history agent)
+                      (last (append (agent-history agent)
+                                    (list (json-object "role" "user" "content" text)
+                                          (json-object "role" "assistant" "content" text-output)))
+                            48)))
               (setf (agent-response-id agent) id (agent-pending-round agent) nil)
               (return (make-instance 'agent-response :text text-output :reasoning reasoning-output
                                      :id id :usage (json-value response :usage))))
             (when (agent-closed-p agent) (error 'agent-closed :detail "already closed"))
-            (let* ((results (mapcar (lambda (call) (tool-result agent call)) calls))
+            (let* ((results (mapcar (lambda (call)
+                                      (check-agent-account agent)
+                                      (tool-result agent call)) calls))
                    (replay (append (response-round-replay round)
                                    (remove nil (mapcar #'replay-output-item output)) results)))
               (setf round (make-response-round :parent id :input results

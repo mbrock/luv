@@ -1,9 +1,8 @@
 (in-package #:luvcraft.agent)
 
 ;;; Gnomes, cats, and Fantus are inhabitants of the saved world (#9AONMH).  Each is
-;;; written as its place, its heading, and the provider response its
-;;; conversation continues from; the provider keeps the history itself, so a
-;;; gnome brought back in a later game remembers what was said to it.
+;;; written as its place, heading and conversation (local dialogue for
+;;; ChatGPT, a provider response ID for an API key).
 
 (defgeneric embodied-agent-save-kind (agent)
   (:documentation "The keyword naming AGENT's kind in a world save."))
@@ -21,9 +20,9 @@
   :fantus)
 
 (defun embodied-agent-conversation-id (agent)
-  "The provider response AGENT's conversation continues from, or NIL."
+  "The saved conversation AGENT continues from, or NIL."
   (let ((provider (gnome-agent agent)))
-    (or (and provider (openai:agent-response-id provider))
+    (or (and provider (openai:agent-conversation provider))
         (embodied-agent-saved-conversation agent))))
 
 (defun embodied-agent-save-description (agent)

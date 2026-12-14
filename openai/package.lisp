@@ -9,6 +9,7 @@
 connection and serializes its turns; call AGENT-TURN from a dedicated thread
 when a program wants one agent thread per connection.")
   (:export
+   #:account-state #:change-account #:agent-conversation #:restore-conversation
    #:openai-error #:openai-error-detail #:missing-api-key #:retry
    #:agent-closed #:agent-failed
    #:agent #:make-agent #:default-api-key #:*api-key-fallbacks* #:close-agent #:agent-model #:agent-response-id

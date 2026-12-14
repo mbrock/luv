@@ -61,7 +61,7 @@ to inspect the same object again. Keep answers short; act rather than narrate.")
                            (reasoning-summary "auto")
                            (reasoning-effort *default-agent-reasoning-effort*)
                            (service-tier *default-agent-service-tier*)
-                           (api-key (openai:default-api-key)))
+                           (api-key #'openai:default-api-key))
   "Open Luvcraft's thin WORLD-AGENT specialization for SESSION.
 
 Connection setup performs network I/O; call this from SLY or a setup worker,
