@@ -3717,19 +3717,32 @@ into EXPANDED, anchored at each argument's lowest safe common ancestor."
                                               (rest node))))))))
                   (rewrite expanded nil))))))))
 
-(defun expand-shader-source-form (form)
+(defvar *shader-source-lines* nil
+  "When bound, maps source lists by identity to their file and line.
+Generated forms inherit the abstraction call site, except for arguments
+whose own source position is known.")
+
+(defun expand-shader-source-form (form &optional call-site)
   "Expand all shader abstraction calls nested inside FORM."
-  (if *shader-abstraction-arg-counter*
-      (cond ((atom form) form)
-            ((and (symbolp (first form)) (shader-abstraction-p (first form)))
-             (let* ((operator (first form))
-                    (expanded (expand-shader-abstraction-call operator form))
-                    (bound (bind-reused-abstraction-arguments
-                            operator (rest form) expanded)))
-               (expand-shader-source-form bound)))
-            (t (mapcar #'expand-shader-source-form form)))
-      (let ((*shader-abstraction-arg-counter* 0))
-        (expand-shader-source-form form))))
+  (unless *shader-abstraction-arg-counter*
+    (let ((*shader-abstraction-arg-counter* 0))
+      (return-from expand-shader-source-form (expand-shader-source-form form))))
+  (let ((site (and *shader-source-lines*
+                   (or (gethash form *shader-source-lines*) call-site))))
+    (cond ((atom form) form)
+          ((and (symbolp (first form)) (shader-abstraction-p (first form)))
+           (let* ((operator (first form))
+                  (expanded (expand-shader-abstraction-call operator form))
+                  (bound (bind-reused-abstraction-arguments
+                          operator (rest form) expanded)))
+             (expand-shader-source-form bound site)))
+          (site
+           (let ((result (mapcar (lambda (child)
+                                   (expand-shader-source-form child site))
+                                 form)))
+             (setf (gethash result *shader-source-lines*) site)
+             result))
+          (t (mapcar #'expand-shader-source-form form)))))
 
 (define-shader-abstraction shadow-depth-test
     (depth-texture sampler coordinate receiver-depth bias)

@@ -96,6 +96,34 @@ structure must not shadow.")
 
 ;;; Loading source files.
 
+(defun source-line-index (path)
+  (with-open-file (input path :element-type '(unsigned-byte 8))
+    (let ((lines (make-array (file-length input) :element-type '(unsigned-byte 32))))
+      (loop with line = 1
+            for i below (length lines)
+            do (setf (aref lines i) line)
+               (when (= (read-byte input) 10) (incf line)))
+      lines)))
+
+(defun track-source-lines ()
+  ;; Retain the identity of each list, including in nested LOADs. SBCL file
+  ;; positions count bytes, not characters. Walk each file only once.
+  (let ((reader (get-macro-character #\())
+        (streams (make-hash-table :test #'eq)))
+    (set-macro-character
+     #\(
+     (lambda (stream char)
+       (let* ((position (and (typep stream 'file-stream) (file-position stream)))
+              (form (funcall reader stream char)))
+         (when (and position (consp form))
+           (let ((lines (or (gethash stream streams)
+                            (setf (gethash stream streams)
+                                  (source-line-index (truename stream))))))
+             (setf (gethash form shader:*shader-source-lines*)
+                   (cons (namestring (truename stream))
+                         (aref lines (1- position))))))
+         form)))))
+
 (defun load-note-position (note)
   "The \"line L, column C\" SBCL's LOAD notes for a failing form, or NIL."
   (let* ((start (search "line " note))
@@ -110,6 +138,7 @@ An error names the failing top-level form's position in its context."
         (*package* (find-package '#:luv.shader-user))
         (*readtable* (copy-readtable nil))
         (notes (make-string-output-stream)))
+    (when shader:*shader-source-lines* (track-source-lines))
     (handler-bind ((style-warning #'muffle-warning)
                    (error
                      (lambda (condition)
@@ -142,6 +171,47 @@ every resource in set 0 at its family's base plus its binding number.")
   "The descriptor set and binding of DECLARATION in a SPIR-V module."
   (values 0 (spir-v-binding (shader:shader-resource-family declaration)
                             (shader:shader-resource-binding declaration))))
+
+(defun annotate-spir-v (lowering)
+  (let ((module (spv:shader-lowering-module lowering))
+        (sources (spv:shader-lowering-instruction-expressions lowering))
+        (files (make-hash-table :test #'equal)))
+    (labels ((file-id (path)
+               (or (gethash path files)
+                   (let ((id (gensym "FILE")))
+                     ;; The assembler takes one character per encoded byte.
+                     (push (list id 'source-string
+                                 (map 'string #'code-char
+                                      (sb-ext:string-to-octets
+                                       path :external-format :utf-8)))
+                           (spv:spir-v-module-debug-instructions module))
+                     (setf (gethash path files) id))))
+             (location (instruction)
+               (let ((expr (first (gethash instruction sources))))
+                 (when (typep expr 'shader:shader-expression)
+                   (gethash (shader:shader-expression-source-form expr)
+                            shader:*shader-source-lines*)))))
+      (dolist (fn (spv:spir-v-module-function-definitions module))
+        (dolist (block (spv:spir-v-function-basic-blocks fn))
+          (let ((last nil) (result nil))
+            (dolist (inst (spv:spir-v-basic-block-instructions block))
+              (let ((here (location inst)))
+                (unless (equal here last)
+                  (push (if here
+                            (list 'source-line (file-id (car here)) (cdr here) 0)
+                            '(no-line))
+                        result)
+                  (setf last here)))
+              (push inst result))
+            (setf (spv:spir-v-basic-block-instructions block)
+                  (nreverse result))))))))
+
+(defun compile-spir-v (specification entry)
+  (let ((lowering (spv:compile-shader-specification
+                   specification :entry-point-name entry
+                   :resource-binding #'spir-v-resource-binding)))
+    (when shader:*shader-source-lines* (annotate-spir-v lowering))
+    (spv:assemble-spir-v-module (spv:shader-lowering-module lowering))))
 
 (defparameter *wgsl-family-places*
   '((:buffer 0 0) (:texture 1 0) (:storage-texture 1 16) (:sampler 2 0))
@@ -270,11 +340,7 @@ and lower every stage to each of TARGETS."
                                    (shader:shader-specification-outputs
                                     vertex))))
                   :spir-v (and (member :spir-v targets)
-                               (spv:assemble-shader-specification
-                                specification
-                                :entry-point-name entry
-                                :resource-binding
-                                #'spir-v-resource-binding))
+                               (compile-spir-v specification entry))
                   ;; One bind group layout serves every stage, so a sampler
                   ;; or storage texture is declared as the whole program
                   ;; uses it.

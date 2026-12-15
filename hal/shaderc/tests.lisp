@@ -262,6 +262,26 @@ return their failures."
                                  '((position :vec4 :location 0)))
                  'shaderc:shaderc-error))))
 
+(define-test spir-v-lines-follow-the-reader
+  (flet ((lines (words)
+           ;; Step past each complete instruction, not its literal operands.
+           (loop for i = 5 then (+ i (ash header -16))
+                 while (< i (length words))
+                 for header = (aref words i)
+                 when (= 8 (ldb (byte 16 0) header))
+                   collect (aref words (+ i 2))))
+         (vertex ()
+           (with-example-program (program)
+             (shaderc:compiled-stage-spir-v
+              (first (shaderc:compiled-program-stages
+                      (shaderc:compile-shader-program program :targets '(:spir-v))))))))
+    (false (lines (vertex)))
+    (let ((shader:*shader-source-lines* (make-hash-table :test #'eq)))
+      (let ((mapped (lines (vertex))))
+        (true (member 29 mapped)) ; corner buffer read
+        (true (member 30 mapped)) ; placement buffer read
+        (true (member 38 mapped)))))) ; first clip-position dot product
+
 (define-test luv-shaderc-writes-stages-manifest-and-header
   (uiop:with-temporary-file (:pathname scratch :keep nil)
     (let ((directory (uiop:ensure-directory-pathname

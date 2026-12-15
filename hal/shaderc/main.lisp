@@ -3,7 +3,7 @@
 (in-package #:luv.shaderc)
 
 (defparameter *usage*
-  "Usage: luv-shaderc --out DIR [--compact] [--target msl|hlsl|spirv|wgsl]... FILE.lisp...
+  "Usage: luv-shaderc --out DIR [--compact] [--spirv-lines] [--target msl|hlsl|spirv|wgsl]... FILE.lisp...
 
 Compile every DEFINE-SHADER-PROGRAM in the given files.  For a program NAME
 it writes, into DIR:
@@ -22,12 +22,13 @@ it writes, into DIR:
 Files are read in package LUV.SHADER-USER, which uses COMMON-LISP and the
 shader language, unless they say IN-PACKAGE.  Without --target, every
 language is written.  --compact omits boilerplate comments on unannotated
-numeric values while keeping quantity annotations.
+numeric values while keeping quantity annotations.  --spirv-lines adds
+OpLine records naming Lisp source files and expression lines to SPIR-V.
 ")
 
 (defun parse-command-line (arguments)
-  "Return the output directory, the targets, the source files, and compact-p."
-  (let ((directory nil) (targets nil) (files nil) (compact-p nil))
+  "Return directory, targets, files, compact-p and spirv-lines-p."
+  (let ((directory nil) (targets nil) (files nil) (compact-p nil) (lines nil))
     (loop while arguments
           do (let ((argument (pop arguments)))
                (cond
@@ -40,6 +41,8 @@ numeric values while keeping quantity annotations.
                             (shaderc-fail "~A needs a directory." argument))))
                  ((string= argument "--compact")
                   (setf compact-p t))
+                 ((string= argument "--spirv-lines")
+                  (setf lines t))
                  ((string= argument "--target")
                   (let ((target (pop arguments)))
                     (pushnew
@@ -62,7 +65,7 @@ numeric values while keeping quantity annotations.
     (values directory
             (or (nreverse targets) *targets*)
             (nreverse files)
-            compact-p)))
+            compact-p lines)))
 
 (defun report-failure (condition &optional (stream *error-output*))
   (let ((*print-pretty* t)
@@ -87,9 +90,10 @@ numeric values while keeping quantity annotations.
                               (lambda (condition)
                                 (report-failure condition stream)
                                 (uiop:quit 1)))))
-        (multiple-value-bind (directory targets files compact-p)
+        (multiple-value-bind (directory targets files compact-p lines)
             (parse-command-line (uiop:command-line-arguments))
-          (let ((shader:*emit-unannotated-comments* (not compact-p)))
+          (let ((shader:*emit-unannotated-comments* (not compact-p))
+                (shader:*shader-source-lines* (when lines (make-hash-table :test #'eq))))
             (multiple-value-bind (programs written)
                 (compile-shader-files files :directory directory
                                             :targets targets)

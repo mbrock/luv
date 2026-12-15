@@ -140,6 +140,7 @@
            #:shader-expression-quantity-layout
            #:shader-expression-quantity-checked-p
            #:shader-expression-materialized-p
+           #:*shader-source-lines*
            #:shader-expression-source-form
            #:shader-expression-name
            #:shader-literal

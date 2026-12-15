@@ -214,6 +214,18 @@
   (:opcode 17)
   (:operands (:enum capability)))
 
+(define-instruction source-string (text)
+  (:opcode 7)
+  (:result :id)
+  (:operands :string))
+
+(define-instruction source-line (file line column)
+  (:opcode 8)
+  (:operands :id :literal :literal))
+
+(define-instruction no-line ()
+  (:opcode 317))
+
 (define-instruction extension (name)
   (:opcode 10)
   (:operands :string))
