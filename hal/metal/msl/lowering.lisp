@@ -2060,6 +2060,36 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
     (setf (msl-document-source document) (render-msl-document document))
     document))
 
+(defmethod lower-msl-statement
+    ((context msl-lowering-context) (statement shader:shader-clip-guard))
+  (declare (ignore context statement))
+  nil)
+
+(defun msl-clip-distances (structure outputs)
+  ;; Keep the original varying available for shading. Read its final
+  ;; value after all vertex assignments, including conditional ones.
+  (let ((planes (remove-if-not #'shader:shader-interface-clip-min outputs)))
+    (when planes
+      (let* ((fields (msl-structure-fields structure))
+             (name (loop for i from 0
+                         for candidate = (format nil "luv_clip_~D" i)
+                         unless (find candidate fields :key #'msl-field-name
+                                                      :test #'string=)
+                           return candidate)))
+        ;; Metal puts the attribute before the array bound.
+        (nconc fields
+               (list (make-instance
+                      'msl-field :type "float" :name name :origin nil
+                      :attribute (format nil "[[clip_distance]][~D]"
+                                         (length planes)))))
+        (loop for plane in planes
+              for index from 0
+              collect (msl-line
+                       plane "result.~A[~D] = result.~A - ~A;"
+                       name index (msl-identifier (shader:shader-object-name plane))
+                       (msl-float-literal
+                        (shader:shader-interface-clip-min plane))))))))
+
 (defun lower-traditional-msl-specification
     (target specification context)
   (let* ((stage (shader:shader-specification-stage specification))
@@ -2102,7 +2132,10 @@ language's (see SHADER:DEFINE-SHADER-STRUCT)."
               (msl-resource-parameters context specification))
              :statements
              (nconc (lower-msl-bindings context specification)
-                    (lower-msl-statements context specification)))))
+                    (lower-msl-statements context specification)
+                    (msl-clip-distances
+                     output-structure
+                     (shader:shader-specification-outputs specification))))))
       (finish-msl-document
        target specification context
        (append (remove nil (list input-structure output-structure))

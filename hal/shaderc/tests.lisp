@@ -130,6 +130,65 @@ return their failures."
 (defun probe-program (&rest stages)
   (shader:make-shader-program 'probe-program stages))
 
+(define-test clip-planes-are-linked-and-keep-the-varying
+  (let* ((vertex
+           (stage-probe
+            'clip-vertex :vertex
+            :outputs '((position :vec4 :built-in :position)
+                       (height :float :location 0 :clip-min 0.125))
+            :body '(let* ()
+                    (shader:set-output position (shader:vec4 1.0))
+                    (shader:set-output height 0.5))))
+         (fragment
+           (stage-probe
+            'clip-fragment :fragment
+            :inputs '((height :float :location 0 :clip-min 0.125))
+            :outputs '((color :float :location 0))
+            :body '(shader:set-output color height)))
+         (compiled (shaderc:compile-shader-program
+                    (probe-program :vertex 'clip-vertex :fragment 'clip-fragment)))
+         (vs (luv.msl:msl-document-source (luv.msl:compile-msl vertex)))
+         (fs (luv.msl:msl-document-source (luv.msl:compile-msl fragment)))
+         (wgsl (wgsl:wgsl-document-source (wgsl:compile-wgsl fragment))))
+    (true (search "[[clip_distance]][1]" vs))
+    (true (search "result.height - 0.125f" vs))
+    (true (search "stage_in.height" fs))
+    (false (search "discard_fragment()" fs))
+    (true (search "discard" wgsl))
+    (with-scratch-directory (directory)
+      (shaderc:write-compiled-program compiled directory)
+      (is equal nil (native-diagnostics directory "probe_program" "vertex"))
+      (is equal nil (native-diagnostics directory "probe_program" "fragment"))
+      (is eq nil (wgsl-program-diagnostics directory)))
+    (fail (shader:link-shader-program (probe-program :vertex 'clip-vertex))
+          shader:shader-language-error)
+    (dolist (minimum '(nil 0.25))
+      (stage-probe 'clip-mismatch :fragment
+                   :inputs `((height :float :location 0 :clip-min ,minimum))
+                   :outputs '((color :float :location 0))
+                   :body '(shader:set-output color height))
+      (fail (shader:link-shader-program
+             (probe-program :vertex 'clip-vertex :fragment 'clip-mismatch))
+            shader:shader-language-error))))
+
+(define-test clip-planes-require-perspective-floats-and-preserve-other-discards
+  (dolist (input '((x :float :location 0 :clip-min 0.0 :interpolation :flat)
+                   (x :vec2 :location 0 :clip-min 0.0)
+                   (x :float :location 0 :clip-min invalid)))
+    (fail (stage-probe 'clip-invalid :fragment
+                       :inputs (list input) :outputs '((color :float :location 0))
+                       :body '(shader:set-output color 1.0))
+          shader:shader-language-error))
+  (let* ((fragment (stage-probe
+                    'clip-more :fragment
+                    :inputs '((x :float :location 0 :clip-min 0.0))
+                    :outputs '((color :float :location 0))
+                    :body '(let* ()
+                            (when (> x 0.5) (shader:discard))
+                            (shader:set-output color x))))
+         (source (luv.msl:msl-document-source (luv.msl:compile-msl fragment))))
+    (true (search "discard_fragment()" source))))
+
 (define-test example-program-links-in-binding-families
   (with-example-program (program)
     (let* ((linkage (shader:link-shader-program program))

@@ -87,6 +87,7 @@
            #:shader-interface-location
            #:shader-interface-built-in
            #:shader-interface-interpolation
+           #:shader-interface-clip-min
            #:shader-interface-invariant-p
            #:shader-resource
            #:shader-resource-descriptor-set
@@ -331,6 +332,7 @@
            #:shader-specification-statements
            #:shader-specification-expressions
            #:shader-conditional-statement
+           #:shader-clip-guard
            #:shader-conditional-statement-condition
            #:shader-conditional-statement-statements
            #:shader-conditional-statement-else-statements

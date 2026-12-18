@@ -94,6 +94,22 @@ dense colour outputs, and which samplers compare depth, rejecting a sampler
 used both ways because HLSL gives the two uses different types.  The MSL and
 HLSL lowerings reject a shared index within one stage as well.
 
+An interpolated scalar can also define a clipping plane. For example,
+put =(height :float :location 2 :clip-min 0.125)= on both the vertex
+output and the fragment input to keep the part at or above 0.125.
+The ordinary varying still reaches the fragment. The linker checks the
+locations and thresholds in both directions. An unused vertex output
+with a threshold would still affect coverage. Up to eight planes are
+available, on perspective-interpolated raw floats only.
+
+The shader graph puts a conditional discard before the fragment body.
+MSL instead emits the signed distances as a vertex =clip_distance= array
+and omits just those generated guards. This lets Metal reject hidden
+surfaces before shading. SPIR-V, WGSL and HLSL keep the guards, without
+requiring an optional clip-distance feature. Coverage at a boundary can
+differ by rasterizer rounding or multisampling. Use a regular =discard=
+when the exact fragment test matters.
+
 * Fragment stages see their pixel and may discard it
 :PROPERTIES:
 :ID: CPIOH5

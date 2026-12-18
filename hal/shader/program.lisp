@@ -347,6 +347,12 @@ two uses different object types."
   (and (shader-interface-location declaration)
        (null (shader-interface-built-in declaration))))
 
+(defun shader-clip-planes (variables)
+  (sort (loop for item in variables
+              for minimum = (shader-interface-clip-min item)
+              when minimum collect (cons (shader-interface-location item) minimum))
+        #'< :key #'car))
+
 (defun check-shader-stage-interface (vertex fragment)
   "Every fragment input must be a vertex output of the same type and
 interpolation at the same location."
@@ -420,6 +426,16 @@ interpolation at the same location."
          (comparison-samplers
            (apply #'shader-comparison-samplers
                   (mapcar #'cdr specifications))))
+    ;; Unlike ordinary unused outputs, a clip plane changes coverage.
+    ;; The portable path needs a matching fragment guard for every plane.
+    (when (and vertex
+               (not (equal (shader-clip-planes (shader-specification-outputs vertex))
+                           (and fragment
+                                (shader-clip-planes
+                                 (shader-specification-inputs fragment))))))
+      (error 'shader-language-error
+             :form (shader-object-source-form vertex)
+             :reason :stage-interface-clip-mismatch))
     (when (and vertex fragment)
       (check-shader-stage-interface vertex fragment))
     (make-instance 'shader-program-linkage

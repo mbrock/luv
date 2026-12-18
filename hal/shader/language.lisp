@@ -314,6 +314,12 @@ and the laid-out size of a host-shareable structure."
     :initarg :interpolation
     :initform nil
     :reader shader-interface-interpolation)
+   (clip-min
+    :initarg :clip-min
+    :initform nil
+    :reader shader-interface-clip-min
+    :documentation
+    "When present, clip the primitive below this interpolated value.")
    (invariant
     :initarg :invariant
     :initform nil
@@ -964,6 +970,11 @@ lexical bindings and result lower exactly as an inlined function's do."))
     :initarg :else-statements
     :initform nil
     :reader shader-conditional-statement-else-statements)))
+
+(defclass shader-clip-guard (shader-conditional-statement) ()
+  (:documentation
+   "A portable fragment discard for a rasterizer clip plane.
+Backends emitting native clip distances omit this guard alone."))
 
 (defclass shader-mutable-var (shader-variable-declaration)
   ((initial
@@ -4706,10 +4717,10 @@ NIL leaves the character to the named definition; T is the historical
                    :type (shader-expression-type operand)
                    :source-form form)))
 
-(defun parse-interface-declaration (form direction)
+(defun parse-interface-declaration (form direction &optional stage)
   (destructuring-bind
       (name type &key location built-in quantity dimension unit affine-p
-                       character components interpolation invariant)
+                       character components interpolation invariant clip-min)
       form
     (unless (or (and (typep location '(integer 0 *)) (null built-in))
                 (and (null location) built-in))
@@ -4724,6 +4735,16 @@ NIL leaves the character to the named definition; T is the historical
       (error 'shader-language-error
              :form form :reason :interpolation-on-built-in
              :details built-in))
+    ;; The threshold and the varying are raw numbers in the same space.
+    ;; Flat or non-scalar data cannot define a perspective clip plane.
+    (when (and clip-min
+               (not (and (typep clip-min 'single-float)
+                         location (eq type :float) (null interpolation)
+                         (not (or quantity dimension unit components))
+                         (or (and (eq stage :vertex) (eq direction :output))
+                             (and (eq stage :fragment) (eq direction :input))))))
+      (error 'shader-language-error
+             :form form :reason :invalid-clip-plane :details clip-min))
     (unless (member invariant '(nil t))
       (error 'shader-language-error
              :form form :reason :invalid-interface-invariance
@@ -4755,6 +4776,7 @@ NIL leaves the character to the named definition; T is the historical
                      :location location
                      :built-in built-in
                      :interpolation interpolation
+                     :clip-min clip-min
                      :invariant invariant
                      :source-form form))))
 
@@ -6036,15 +6058,40 @@ BINDINGS and STATEMENTS, returned in callee-before-caller topological order."
                 :form (shader-statement-source-form (first emissions))
                 :reason :mesh-workgroups-not-uniform))))))
 
+(defun parse-clipped-shader-body (body inputs environment context)
+  ;; Keep guards outside the body, even when its first binding has effects
+  ;; or shadows a varying. Other backends see ordinary conditional discards.
+  (let ((planes (remove-if-not #'shader-interface-clip-min inputs)))
+    (unless planes
+      (return-from parse-clipped-shader-body
+        (parse-shader-body body environment context)))
+    (unless (= (length body) 1)
+      (error 'shader-language-error
+             :form body :reason :expected-single-shader-body))
+    (values
+     nil
+     (append
+      (loop for input in planes
+            for test = `(< ,(shader-object-name input)
+                           ,(shader-interface-clip-min input))
+            collect (make-instance
+                     'shader-clip-guard
+                     :condition (parse-shader-expression test environment)
+                     :statements (list (make-instance 'shader-discard
+                                                      :source-form '(discard)))
+                     :source-form `(when ,test (discard))))
+      (list (parse-shader-statement-form
+             (first body) :fragment environment context))))))
+
 (defun parse-shader-specification (name options body)
   (let* ((*shader-abstraction-arg-counter* 0)
          (stage (getf options :stage))
          (expanded-body (mapcar #'expand-shader-source-form body))
          (inputs (mapcar (lambda (form)
-                           (parse-interface-declaration form :input))
+                           (parse-interface-declaration form :input stage))
                          (getf options :inputs)))
          (outputs (mapcar (lambda (form)
-                            (parse-interface-declaration form :output))
+                            (parse-interface-declaration form :output stage))
                           (getf options :outputs)))
          (resources (mapcar #'parse-resource-declaration
                             (getf options :resources)))
@@ -6083,6 +6130,8 @@ BINDINGS and STATEMENTS, returned in callee-before-caller topological order."
       (error 'shader-language-error
              :form options :reason :invalid-stage :details stage))
     (validate-stage-built-ins stage inputs outputs)
+    (when (> (count-if #'shader-interface-clip-min (append inputs outputs)) 8)
+      (error 'shader-language-error :form options :reason :too-many-clip-planes))
     (when (member stage '(:task :mesh :compute))
       (validate-workgroup-inputs
        inputs options
@@ -6105,7 +6154,7 @@ BINDINGS and STATEMENTS, returned in callee-before-caller topological order."
                              :stage stage :outputs outputs
                              :task-payload payload :mesh-output mesh-output)))
         (multiple-value-bind (bindings statements)
-            (parse-shader-body expanded-body environment context)
+            (parse-clipped-shader-body expanded-body inputs environment context)
           (validate-stage-statements
            stage statements (list* 'define-shader name options body)
            mesh-output)
