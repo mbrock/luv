@@ -435,7 +435,11 @@ go to LUFT.RENDER:START-GAME-HOST."
                                :mesh-preparer render:+render-population-preparer+)))
                (player (make-luvcraft-player :record record :id player-id :name name)))
           (multiple-value-bind (position yaw pitch flying-p)
-              (and record (game:luvcraft-resume-luft-pose source record))
+              ;; A pinned start belongs to this player in this world.
+              ;; Keep saving the actual pose for visits and reconnects.
+              (and record
+                   (game:luvcraft-resume-luft-pose
+                    source (or (getf record :start-pose) record)))
             (closing-session-unless-viewed
              (and host (host-luvcraft-world world player :port port :name name
                                                          :announce (format nil "~A's world" name)))
