@@ -476,7 +476,12 @@ holds is the FILM entity standing on it (#R7MAN5).  See luvcraft/tape.lisp."
                  :top :reel-rim :bottom :reel-rim
                  :left :reel-rim :right :reel-rim)
    :categories '(:building) :display-color '(0.62 0.55 0.42)
-   :placeable-p nil))
+   :placeable-p nil)
+  (*snow-fountain-block* :snow-fountain
+   "A frosted basin that tosses flurries of snow into the air."
+   :class 'spring-block-kind
+   :face-tiles '(:top :snow :side :snow :bottom :slate)
+   :categories '(:building :decor) :display-color '(0.76 0.91 1.0)))
 
 (eval-when (:load-toplevel :execute)
   ;; ENSURE-BLOCK-KIND preserves identities across live redefinition, so

@@ -558,6 +558,7 @@ build this frame's sphere instance and shadow cube streams."
         (spring-block-at session x y z)
       (when (and (eq status :resident) (typep block 'spring-block-kind))
         (ecase (luvcraft-spring-kind spring)
+          (:snow-fountain nil) ; Flakes live entirely in the Luft renderer.
           (:fountain
            (dotimes (i *fountain-drops-per-step*)
              (incf (luvcraft-spring-count spring))

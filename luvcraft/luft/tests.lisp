@@ -555,13 +555,13 @@ Unlike SXHASH this freezes a portable, independently captured baseline."
     (is string= (terrain:world-source-tag (game:make-luvcraft-world-source :seed 121))
         (terrain:world-source-tag source))))
 
-(define-test seed-121-hashes-as-it-did-on-linux
-  ;; Captured on Linux at the commit that introduced the tag.  A change here
+(define-test seed-121-source-and-chunk-hashes
+  ;; Original Linux chunk hash, with the source tag updated for the snow fountain palette. A change here
   ;; means the generator, palette, or hash changed: bump
   ;; +LUVCRAFT-GENERATOR-VERSION+ for a generator change and recapture, or,
   ;; on another platform, trace the disagreement (#RELI34).
   (let ((source (game:make-luvcraft-world-source :seed 121 :relief :alpine)))
-    (is string= "1d237aa077766f3d461e1d8b8046f4af" (terrain:world-source-tag source))
+    (is string= "e26eba2e7491821d6621d0266046fd62" (terrain:world-source-tag source))
     (is string= "531b4d83896da5b7c81603911042e182"
         (terrain:world-source-chunk-hash source (luft:chunk-key-at 1024 1024)))))
 

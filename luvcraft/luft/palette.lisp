@@ -97,7 +97,7 @@ a crystal's blue surface must not turn white wool cyan."
     (:faceted 0.15 0.06 0.0 :crystal)
     (:gloss 0.05 0.3 0.15 :marble :marble-tiles :polished-stone
      :blue-tiles :mosaic :checker-floor
-     :lantern :lit-window :terminal :urbit :orb-mote :fountain :lava-spring))
+     :lantern :lit-window :terminal :urbit :orb-mote :fountain :lava-spring :snow-fountain))
   "Which Luft relief, of what strength, roughness, and edge wear, cuts each
 block kind (#HYBFRT).  The atlas tiles' painted relief is not carried over;
 these choose the closest of the shader's world-space fields.")
@@ -179,7 +179,7 @@ The kind's tone is the elements'; mortar has its own.")
 (defparameter *block-bodies*
   '((:barrel . :barrel) (:crate . :crate) (:tape . :reel) (:film . :reel)
     (:terminal . :screen) (:urbit . :screen)
-    (:fountain . :fountain) (:lava-spring . :lava-spring))
+    (:fountain . :fountain) (:snow-fountain . :fountain) (:lava-spring . :lava-spring))
   "Block kinds drawn as fixture bodies rather than cubical surfaces.")
 
 (defparameter *block-optics*
@@ -198,7 +198,7 @@ own glow and its neighbours' as glass, and stays solid underfoot.")
        :verdigris :marble :marble-tiles :polished-stone :blue-tiles :mosaic
        :checker-floor :slate :roof-tiles :slate-shingles :terracotta
        :obsidian :lit-window :lantern :terminal :urbit :barrel :crate
-       :tape :film :fountain :lava-spring)
+       :tape :film :fountain :lava-spring :snow-fountain)
     (1 :stone :cobblestone :granite :limestone :sandstone :wood :timber
        :hay-bale :thatch :cactus :red-wool :orange-wool :yellow-wool
        :lime-wool :light-blue-wool :blue-wool :purple-wool :pink-wool

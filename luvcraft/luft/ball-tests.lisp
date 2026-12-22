@@ -119,6 +119,7 @@
   (let* ((world (luvcraft:make-empty-little-block-world :seed 7 :relief :meadow :chunk-height 16))
          (overlay (luvcraft:little-world-source-edits (luvcraft:block-world-source world))))
     (luvcraft::record-block-edit overlay luvcraft::*fountain-block* 8 14 8)
+    (luvcraft::record-block-edit overlay luvcraft::*snow-fountain-block* 10 14 8)
     (luvcraft::record-block-edit overlay luvcraft::*lava-spring-block* 12 14 8)
     (let* ((source (game:luvcraft-world-luft-source world))
            (scene (game:make-luvcraft-streaming-scene source))
@@ -135,6 +136,7 @@
       (let* ((game (host:viewer-world viewer)) (flows (host::fountain-figures viewer)))
         (is eq nil (host::world-physics game))
         (is eq nil (host::ball-entity-states game))
+        (is = 5 (count -1.0 flows :key (lambda (flow) (fourth (third flow)))))
         (is = 7 (count 0.0 flows :key (lambda (flow) (fourth (third flow)))))
         (is = 5 (count 1.0 flows :key (lambda (flow) (fourth (third flow)))))
         (remhash key (luft.terrain:streaming-scene-store scene))
@@ -142,7 +144,7 @@
         (setf (gethash key (luft.terrain:streaming-scene-store scene)) chunk)
         (luvcraft::record-block-edit overlay nil 8 14 8)
         (setf (host::world-springs-initialized-p game) nil)
-        (is = 5 (length (host::fountain-figures viewer)))))))
+        (is = 10 (length (host::fountain-figures viewer)))))))
 
 (define-test ball-culling-and-lod-bucket-visible-spheres
   (let* ((scene (ball-test-scene))

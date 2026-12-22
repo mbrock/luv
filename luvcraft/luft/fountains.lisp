@@ -27,10 +27,12 @@
     (dolist (spring (world-springs world) out)
       (let* ((site (game:luvcraft-cell-site (world-source world) (luvcraft::luvcraft-spring-x spring)
                                           (luvcraft::luvcraft-spring-y spring) (luvcraft::luvcraft-spring-z spring)))
-             (lava (eq :lava-spring (luvcraft::luvcraft-spring-kind spring))))
+             (kind (luvcraft::luvcraft-spring-kind spring))
+             (snow (eq kind :snow-fountain))
+             (lava (eq kind :lava-spring)))
         (when (and site (cell-resident-p world (luft:site-x site) (luft:site-y site))
                    (eq (terrain:scene-material-placement-at scene site)
-                       (game:block-placement (if lava luvcraft::*lava-spring-block* luvcraft::*fountain-block*))))
+                       (game:block-placement (luvcraft:block-kind-named kind))))
           (let* ((x (+ 0.5 (luft:site-x site))) (y (+ 0.5 (luft:site-y site))) (z (+ 0.38 (luft:site-z site)))
                  (distance (+ (expt (- x (vec3:vec3-x eye)) 2) (expt (- y (vec3:vec3-y eye)) 2)
                               (expt (- z (vec3:vec3-z eye)) 2)))
@@ -41,11 +43,17 @@
                             (end (stream-end-parameter solid x y z dx dy height)))
                        (when (> end 0.025)
                          (push (list (list x y z width) (list dx dy height end)
-                                     (list time (viewer-previous-flow-time viewer) (+ phase angle) (if lava 1.0 0.0))
+                                     (list time (viewer-previous-flow-time viewer) (+ phase angle) (cond (snow -1.0) (lava 1.0) (t 0.0)))
                                      '(0.0 0.0 0.0 8.0) '(0.0 0.0 0.0 0.0)) out)))))
               (when (< distance (* 100 100))
-                (if lava (jet phase 0.39 2.24 0.26) (jet phase 0.28 4.04 0.105))
-                (when (< distance (* 48 48))
+                (cond (snow
+                       (jet phase 0.46 4.3 0.048)
+                       (when (< distance (* 48 48))
+                         (dotimes (i 4)
+                           (jet (+ phase (* i 1.5707963)) 2.45 2.8 0.036))))
+                      (lava (jet phase 0.39 2.24 0.26))
+                      (t (jet phase 0.28 4.04 0.105)))
+                (when (and (not snow) (< distance (* 48 48)))
                   (dotimes (i (if lava 4 6))
                     (if lava
                         (jet (+ phase (* i 1.5707963)) 0.87 (if (evenp i) 1.18 1.54) 0.135)
@@ -91,6 +99,22 @@
          (billboard (* size (+ (* right (cos angle)) (* up (* (if lava 2.3 1.45) (sin angle)))))))
     (+ (swizzle source :xyz) (if spark (+ spray billboard) stream))))
 
+;; Use all 204 quads as flakes. A fast initial rise eases into a drifting fall.
+(define-shader-function snow-point (source path phase clock index angle right up)
+  (let* ((seed (+ phase (* 2.39996 index)))
+         (age (fract (+ (* clock (+ 0.31 (* 0.055 (sin seed)))) (* index 0.618) phase)))
+         (u (* (swizzle path :w) age (- 2.0 age)))
+         (height (* 4.0 (swizzle path :z) u (- 1.0 u)))
+         (spread (* u (+ 0.35 (* 0.82 (fract (* index 0.75488))))))
+         (flutter (* age 0.22 (sin (+ seed (* clock 3.0)))))
+         (offset (+ (* (swizzle path :xy) u) (* (vec2 (cos seed) (sin seed)) spread)
+                    (vec2 flutter (* -0.5 flutter))))
+         (size (* (swizzle source :w) (+ 0.85 (* 0.45 (cos seed)))
+                  (smoothstep 0.0 0.06 age) (- 1.0 (smoothstep 0.82 1.0 age))))
+         (turn (+ angle seed (* clock (sin seed)))))
+    (+ (swizzle source :xyz) (vec3 offset height)
+       (* size (+ (* right (cos turn)) (* up (sin turn)))))))
+
 (define-live-shader fountain-vertex-specification
     (:stage :vertex
      :inputs ((vertex-index :uint :built-in :vertex-index) (instance-index :uint :built-in :instance-index))
@@ -103,10 +127,11 @@
          (source (buffer-element figure-instances base))
          (path (buffer-element figure-instances (+ base (uint 1))))
          (times (buffer-element figure-instances (+ base (uint 2))))
+         (snow (< (swizzle times :w) 0.0))
          (lava (> (swizzle times :w) 0.5))
          (index (float vertex-index)) (quad (floor (/ index 6.0)))
          (corner (- index (* 6.0 quad))) (ring (floor (/ quad 8.0)))
-         (spark (>= quad 192.0))
+         (spark (>= quad (if snow 0.0 192.0)))
          (a (if (= corner 0.0) 0.0 (if (= corner 3.0) 0.0 (if (= corner 5.0) 0.0 1.0))))
          (b (if (= corner 0.0) 0.0 (if (= corner 1.0) 0.0 (if (= corner 3.0) 0.0 1.0))))
          (u (* (/ (+ ring b) 24.0) (swizzle path :w)))
@@ -114,13 +139,21 @@
                     (* 0.78539816 (+ (- quad (* 8.0 ring)) a))))
          (phase (swizzle times :z))
          (world (assume-quantity
-                 (fountain-point source path phase (swizzle times :x) lava u angle quad spark
-                                 (swizzle (representation camera-right) :xyz) (swizzle (representation camera-up) :xyz))
+                 (if snow
+                     (snow-point source path phase (swizzle times :x) quad angle
+                                 (swizzle (representation camera-right) :xyz)
+                                 (swizzle (representation camera-up) :xyz))
+                     (fountain-point source path phase (swizzle times :x) lava u angle quad spark
+                                     (swizzle (representation camera-right) :xyz) (swizzle (representation camera-up) :xyz)))
                  :quantity quantities:world-position :unit quantities:cell))
          (old (assume-quantity
-               (fountain-point source path phase (swizzle times :y) lava u angle quad spark
+               (if snow
+                   (snow-point source path phase (swizzle times :y) quad angle
                                (swizzle (representation previous-camera-right) :xyz)
                                (swizzle (representation previous-camera-up) :xyz))
+                   (fountain-point source path phase (swizzle times :y) lava u angle quad spark
+                                   (swizzle (representation previous-camera-right) :xyz)
+                                   (swizzle (representation previous-camera-up) :xyz)))
                :quantity quantities:world-position :unit quantities:cell))
          (divisor (swizzle (representation render-parameters) :z))
          (current (mesh-view-clip world camera-position camera-right camera-up camera-forward camera-projection divisor))
@@ -149,8 +182,10 @@
          (glint (smoothstep 0.77 0.96 (+ (* 0.7 x) (* 0.68 y) (* 0.15 veins))))
          (water (+ (vec3 0.015 0.19 0.54) (* (vec3 0.06 0.56 0.64) (+ 0.55 (* 0.45 y)))
                    (* (vec3 1.15 1.4 1.5) (+ glint (smoothstep 1.3 2.4 veins)))))
-         (color (if (> (swizzle material :z) 0.5)
-                    (if lava (vec3 4.0 0.78 0.065) (vec3 1.1 1.75 2.0))
-                    (if lava magma water))))
+         (color (if (< (swizzle material :x) 0.0)
+                    (+ (vec3 0.74 0.92 1.12) (* (vec3 0.58 0.52 0.47) (- 1.0 (+ (* x x) (* y y)))))
+                    (if (> (swizzle material :z) 0.5)
+                        (if lava (vec3 4.0 0.78 0.065) (vec3 1.1 1.75 2.0))
+                        (if lava magma water)))))
     (set-output color-output (vec4 color 1.0))
     (set-output motion-output (mesh-temporal-motion previous current))))
