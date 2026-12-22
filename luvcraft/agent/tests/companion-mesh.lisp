@@ -27,7 +27,7 @@
       (true (equalp output #(1.0 2.0 3.0  0.0 1.0 0.0  0.2 0.4 0.8  1.0 2.0 3.0))))))
 
 (define-test companion-exports-are-grounded-and-fit-their-interaction-bounds
-  (dolist (class '(agent:gnome agent:cat agent:fantus))
+  (dolist (class '(agent:gnome agent:cat agent:fantus agent::robot))
     (let* ((body (make-instance class :session nil :x 0 :y 0 :z 0
                                      :position (luvcraft::make-vec3 0d0 0d0 0d0)))
            (kind (agent::embodied-agent-save-kind body))
@@ -89,7 +89,7 @@
          (agent::ik-offset (agent::companion-leg-ankle leg) (luvcraft::make-vec3 0 0 toe-offset)))))
 
 (define-test runtime-companion-contacts-lock-turn-settle-and-release
-  (dolist (class '(agent:gnome agent:cat agent:fantus))
+  (dolist (class '(agent:gnome agent:cat agent:fantus agent::robot))
     (let* ((ground (make-instance 'companion-test-ground))
            (body (make-instance class :session ground :x 0 :y 0 :z 0
                                       :position (luvcraft::make-vec3 0d0 0d0 0d0)))

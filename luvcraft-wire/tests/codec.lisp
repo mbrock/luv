@@ -102,7 +102,7 @@
        (in-world (make-ride-message :rider "c2f0-player-ida" :entity 5 :action :refused))
        (in-world (make-throw-message :kind :beach-ball :position #(1030.5d0 1040.25d0 21.75d0)
                                      :velocity #(-3.5d0 8d0 2.25d0)))
-       (in-world (make-summon-message :kind :cat :position #(1030.5d0 1040.25d0 21d0)))
+       (in-world (make-summon-message :kind :robot :position #(1030.5d0 1040.25d0 21d0)))
        (in-world (make-sky-request-message :setting :minutes-per-day :value 7.5d0))
        (in-world (make-presence-message :player "ada" :appearance "amber"
                                         :waypoint (make-site 1032 1034 12) :label "Māja"))

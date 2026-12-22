@@ -574,6 +574,7 @@ The player is format 1's RESUME, or a players-table RECORD."
          (gnome (make-instance 'host::inhabitant :kind :gnome)))
     (dolist (row '((:cat "gpt-6-luna" "low" nil nil nil)
                    (:fantus "gpt-6.2-sol" "high" "fast" t nil)
+                   (:robot "gpt-6.3-astra" "xhigh" "fast" t t)
                    (:gnome "gpt-6.3-astra" "high" "fast" t t)))
       (destructuring-bind (kind model effort tier proposal-p eval-p) row
         (let* ((options (host::inhabitant-provider-options

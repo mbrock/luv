@@ -19,8 +19,8 @@
   "Evaluate a Common Lisp form in the live game image. LUFT.RENDER:*VIEWER* is the game view. Schedule frame-owned changes with LUV.APPLICATION-AGENT:CALL-IN-APPLICATION-FRAME."
   (multiple-value-bind (world inhabitant viewer) (companion-command-context)
     (declare (ignore world))
-    (unless (gnome-live-lisp-p viewer inhabitant)
-      (error "Live Lisp is a solo gnome tool."))
+    (unless (companion-live-lisp-p viewer inhabitant)
+      (error "Live Lisp is only available to gnomes and robots in solo play."))
     (luvcraft.agent:com-eval form)))
 
 (defun material-from-name (name)
@@ -297,7 +297,7 @@ their own, and keep their author across saves."
   "Propose filling the empty box between two inclusive corners with one ordinary, unlimited block material. The box must be within reach and contain at most 512 cells. The game settings determine whether review is required."
   (multiple-value-bind (world inhabitant viewer) (companion-command-context)
     (unless viewer (error "A construction preview needs an open world view."))
-    (unless (member (inhabitant-kind inhabitant) '(:gnome :fantus))
+    (unless (member (inhabitant-kind inhabitant) '(:gnome :fantus :robot))
       (error "This companion cannot propose construction."))
     (let* ((block (luvcraft:block-kind-named (intern (string-upcase material) :keyword)))
            (placement (game:block-placement block))
@@ -362,6 +362,9 @@ their own, and keep their author across saves."
         (show-companion-message viewer companion)
         (luv.workbench:show-workbench-message (luv.workbench:application-workbench viewer)
                                              "Asking the host for a companion…"))))
+
+(clim:define-command (com-summon-robot :command-table luvcraft-world :name "Summon Robot") ()
+  (summon-inhabitant (render:viewer-command-viewer) :robot))
 
 (clim:define-command (com-summon-cat :command-table luvcraft-world :name "Summon Cat") ()
   (summon-inhabitant (render:viewer-command-viewer) :cat))

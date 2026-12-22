@@ -97,7 +97,7 @@ from; NIL for the world's owner (company.lisp).")
 (defun initialize-world-agents (world)
   (unless (world-agents-initialized-p world)
     (dolist (description (world-saved-inhabitants world))
-      (when (member (first description) '(:gnome :cat :fantus))
+      (when (member (first description) '(:gnome :cat :fantus :robot))
         ;; Use the old inhabitant format so either game can read the save.
         (destructuring-bind (x y z) (getf (rest description) :cell)
           (let ((cell (game:luvcraft-cell-site (world-source world) x y z)))
@@ -214,27 +214,31 @@ block after walking to it and puts it in the player's inventory. Place uses
 the player's inventory (or creative mode). Ordinary single-cell placing is
 immediate. Never claim an error succeeded. Keep replies short.")
 
-(defun gnome-live-lisp-p (viewer inhabitant)
+(defun companion-live-lisp-p (viewer inhabitant)
   ;; A connected guest can talk to the host's companions. Live eval grants
   ;; the game process's authority, so reserve it for a local solo world.
-  (and (eq (inhabitant-kind inhabitant) :gnome)
+  (and (member (inhabitant-kind inhabitant) '(:gnome :robot))
        (typep viewer 'luvcraft-viewer)
        (null (world-session (viewer-world viewer)))))
 
 (defun inhabitant-provider-options (viewer inhabitant)
   (let* ((cat-p (eq (inhabitant-kind inhabitant) :cat))
-         (lisp-p (gnome-live-lisp-p viewer inhabitant)))
+         (robot-p (eq (inhabitant-kind inhabitant) :robot))
+         (lisp-p (companion-live-lisp-p viewer inhabitant)))
     (list :model (ecase (inhabitant-kind inhabitant)
                    (:cat "gpt-6-luna")
                    (:fantus "gpt-6.2-sol")
-                   (:gnome "gpt-6.3-astra"))
-          :reasoning-effort (if cat-p "low" "high")
+                   ((:gnome :robot) "gpt-6.3-astra"))
+          :reasoning-effort (cond (cat-p "low") (robot-p "xhigh") (t "high"))
           :service-tier (unless cat-p "fast")
           :commands (append *inhabitant-tools*
                             (unless cat-p '(com-propose-cell com-propose-block-box))
                             (when lisp-p '(com-eval)))
           :instructions
           (concatenate 'string *inhabitant-instructions*
+                       (if robot-p
+                           " You are Rivet, a compact survey robot with a dry sense of humor. For tricky builds, measure the site, check clearance and count materials before proposing. Check the result with cell-at after edits. If blocked, find a reachable alternative and explain it briefly."
+                           "")
                        (if cat-p ""
                            " Use propose-cell or propose-block-box for build proposals. The game settings determine whether the player reviews them or they are approved automatically.")
                        (if lisp-p

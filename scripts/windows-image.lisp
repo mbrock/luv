@@ -17,7 +17,7 @@
   (deploy:copy-directory-tree
    (asdf:system-relative-pathname "cl-dejavu" "dejavu-fonts-ttf-2.37/")
    (merge-pathnames "dejavu/" output) :copy-root nil)
-  (dolist (kind '(:cat :gnome :fantus))
+  (dolist (kind '(:cat :gnome :fantus :robot))
     (let* ((source (luvcraft.agent::companion-mesh-path kind))
            (target (merge-pathnames
                     (format nil "companions/~(~A~).fmesh" kind) output)))
@@ -30,7 +30,7 @@
   (windows-resource (format nil "dejavu/ttf/~A" name)))
 
 (defun luvcraft.agent::companion-mesh-path (kind)
-  (check-type kind (member :cat :gnome :fantus))
+  (check-type kind (member :cat :gnome :fantus :robot))
   (windows-resource (format nil "companions/~(~A~).fmesh" kind)))
 
 (deploy:define-hook (:boot windows-resources most-positive-fixnum) ()
@@ -55,7 +55,7 @@
         (windows-resource "fonts/MonaspaceNeon-Bold.ttf"))
   (dolist (file (append
                 (mapcar #'cdr mcclim-truetype:*families/faces*)
-                (loop for kind in '(:cat :gnome :fantus)
+                (loop for kind in '(:cat :gnome :fantus :robot)
                       for mesh = (luvcraft.agent::companion-mesh-path kind)
                       append (list mesh (make-pathname :type "rig" :defaults mesh)))))
     (unless (probe-file file)

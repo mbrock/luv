@@ -139,7 +139,7 @@
   "Exercise the shipped game's startup, lazy assets, frame loop, and save."
   ;; These meshes are normally loaded only when a companion appears. A bare
   ;; terrain frame would not detect a package that accidentally omitted them.
-  (dolist (kind '(:cat :gnome :fantus))
+  (dolist (kind '(:cat :gnome :fantus :robot))
     (luvcraft.agent::load-companion-mesh kind))
   (uiop:with-temporary-file (:pathname world :type "world")
     (delete-file world)

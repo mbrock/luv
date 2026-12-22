@@ -554,12 +554,18 @@ Hands and triangle-based creatures use independent render paths. #O9H3CW")
 (defclass luft-cat (luft-companion luvcraft.agent:cat) ())
 (defclass luft-fantus (luft-companion luvcraft.agent:fantus) ())
 
-;; Embed the two CLIM image arrays in the compiled game, including standalone builds.
+(defclass luft-robot (luft-companion luvcraft.agent::robot) ())
+
+;; Embed the CLIM image arrays in the compiled game, including standalone builds.
 (defparameter *companion-portraits*
   (list :fantus (clim:make-pattern
                  #.(clim:read-bitmap-file (asdf:system-relative-pathname
                                            :luvcraft "luvcraft/companions/portraits/fantus.png")
                                           :format :png) nil)
+        :robot (clim:make-pattern
+                #.(clim:read-bitmap-file (asdf:system-relative-pathname
+                                          :luvcraft "luvcraft/companions/portraits/robot.png")
+                                         :format :png) nil)
         :gnome (clim:make-pattern
                 #.(clim:read-bitmap-file (asdf:system-relative-pathname
                                           :luvcraft "luvcraft/companions/portraits/gnome.png")
@@ -620,6 +626,7 @@ Hands and triangle-based creatures use independent render paths. #O9H3CW")
              (yaw (atan (terrain:character-heading-x character)
                         (terrain:character-heading-y character)))
              (agent (make-instance (ecase (inhabitant-kind inhabitant)
+                                     (:robot 'luft-robot)
                                      (:gnome 'luft-gnome) (:cat 'luft-cat) (:fantus 'luft-fantus))
                                    :inhabitant inhabitant :session viewer :position p
                                    :facing-yaw yaw

@@ -563,7 +563,7 @@ the sun's orbit tilt."
 (define-message summon-message 23 :reliable
   "A guest asking its host to summon a companion of KIND near POSITION, to
 build from the guest's own stock."
-  (kind (:enum :gnome :cat :fantus) :gnome)
+  (kind (:enum :gnome :cat :fantus :robot) :gnome)
   (position :position (vector 0d0 0d0 0d0)))
 
 (define-message companion-follow-message 24 :reliable

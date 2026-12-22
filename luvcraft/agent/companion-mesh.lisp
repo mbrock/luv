@@ -17,13 +17,13 @@
 
 (defun companion-stature (kind)
   (ecase kind
-    (:gnome (gnome-stature)) (:cat (cat-stature)) (:fantus (fantus-stature))
+    ((:gnome :robot) (gnome-stature)) (:cat (cat-stature)) (:fantus (fantus-stature))
     (:avatar (float *avatar-stature* 1.0))))
 
 (defun companion-body-height (kind)
   (* (companion-stature kind)
      (ecase kind
-       (:gnome (gnome-body-height)) (:cat (cat-figure-height)) (:fantus (fantus-figure-height))
+       ((:gnome :robot) (gnome-body-height)) (:cat (cat-figure-height)) (:fantus (fantus-figure-height))
        (:avatar 1.85))))
 
 (defun companion-walk-speed (kind)
@@ -31,7 +31,7 @@
 
 (defun companion-rim-light (kind)
   (float (ecase kind
-           (:gnome luvcraft.shaders::*gnome-rim-light*)
+           ((:gnome :robot) luvcraft.shaders::*gnome-rim-light*)
            (:cat luvcraft.shaders::*cat-rim-light*)
            (:fantus luvcraft.shaders::*fantus-rim-light*)
            (:avatar luvcraft.shaders::*gnome-rim-light*)) 1.0))
@@ -40,6 +40,7 @@
   (asdf:system-relative-pathname
    :luvcraft (ecase kind
                (:fantus "luvcraft/fantus/fantus.fmesh")
+               (:robot "luvcraft/companions/robot.fmesh")
                (:gnome "luvcraft/companions/gnome.fmesh")
                (:cat "luvcraft/companions/cat.fmesh")
                (:avatar "luvcraft/avatar/claude-avatar.fmesh"))))

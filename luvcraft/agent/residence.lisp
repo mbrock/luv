@@ -1,11 +1,21 @@
 (in-package #:luvcraft.agent)
 
-;;; Gnomes, cats, and Fantus are inhabitants of the saved world (#9AONMH).  Each is
+;;; Companions are inhabitants of the saved world (#9AONMH).  Each is
 ;;; written as its place, heading and conversation (local dialogue for
 ;;; ChatGPT, a provider response ID for an API key).
 
 (defgeneric embodied-agent-save-kind (agent)
   (:documentation "The keyword naming AGENT's kind in a world save."))
+
+;; Rivet shares the gnome's skeleton, stature and conversation framing.
+(defclass robot (gnome) ())
+
+(defmethod embodied-agent-save-kind ((agent robot)) :robot)
+(defmethod embodied-agent-name ((agent robot)) "Rivet")
+(defmethod embodied-agent-accent-ink ((agent robot)) (make-rgb-color 0.1 0.85 0.9))
+
+(defmethod embodied-agent-face-position ((agent robot) &optional (lift 0.0))
+  (call-next-method agent (+ lift (* (- 1.127 *gnome-face-height*) (gnome-stature)))))
 
 (defmethod embodied-agent-save-kind ((agent gnome))
   (declare (ignore agent))
@@ -86,6 +96,10 @@
              (gnome-x agent) (gnome-y agent) (gnome-z agent)
              (embodied-agent-name occupant)))
     (install-embodied-agent agent)))
+
+(defmethod luvcraft:restore-luvcraft-inhabitant
+    ((kind (eql :robot)) session description)
+  (restore-embodied-agent 'robot session description))
 
 (defmethod luvcraft:restore-luvcraft-inhabitant
     ((kind (eql :gnome)) session description)

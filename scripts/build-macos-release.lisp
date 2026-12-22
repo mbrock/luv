@@ -61,7 +61,7 @@
 (setf (fdefinition 'cl-dejavu:font-pathname) #'bundled-dejavu-font)
 
 (defvar *companion-mesh-files*
-  (loop for kind in '(:cat :gnome :fantus)
+  (loop for kind in '(:cat :gnome :fantus :robot)
         for source = (luvcraft.agent::companion-mesh-path kind)
         for destination = (merge-pathnames
                            (file-namestring source)

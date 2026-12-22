@@ -299,7 +299,7 @@ from the head when it opened, or NIL for the watermark."))
        (com-talk-to-companion "Start a conversation")
        (com-summon-companion "Bring a companion here")
        (com-next-companion "Switch companions")
-       (com-summon-cat) (com-summon-fantus)
+       (com-summon-robot) (com-summon-cat) (com-summon-fantus)
        (com-approve-companion "Accept a proposed edit")
        (com-deny-companion "Reject a proposed edit")))))
 

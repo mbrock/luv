@@ -274,3 +274,13 @@ negative control detects wrong poses by over five orders of magnitude more
 than the correct skinning error. Native game integration is deliberately a
 separate responsibility; these checks establish the asset/rig/export contract,
 not a claim to have exercised the game's renderer.
+
+## Rivet the survey robot
+
+Choose **Companions → Summon Robot**, then press **T** to talk. Try asking
+Rivet to survey a gap and propose a footbridge.
+
+Rebuild the mesh, rig and dialogue portrait from the repository root with
+`blender -b --python-exit-code 1 --python luvcraft/companions/build-robot.py`.
+The script mounts rigid parts on the gnome's 17-bone skeleton and copies its
+idle and walk palettes and IK chains. Rebuild Rivet after changing that rig.

@@ -117,7 +117,7 @@ def test(archive, evidence, cli_only=False, require_notarized=False):
                           (luft.render:viewer-canvas luft.render:*viewer*))))
                         (assert (null (luv:canvas-failures
                           (luft.render:viewer-canvas luft.render:*viewer*))))
-                        (dolist (kind '(:cat :gnome :fantus))
+                        (dolist (kind '(:cat :gnome :fantus :robot))
                           (luvcraft.agent::load-companion-mesh kind))
                         (format t "GAME-FRAMES-PASSED; terrain resident, companions loaded; ~S"
                           (luv:canvas-health (luft.render:viewer-canvas luft.render:*viewer*))))''')
