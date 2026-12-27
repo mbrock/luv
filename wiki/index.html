@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Luv — A GPU workshop for Common Lisp</title>
   <link rel="canonical" href="https://mbrock.github.io/luv/">
-  <meta name="description" content="Write shaders in Lisp, build alongside agents in a live voxel world and explore a Wayland compositor built on the same GPU layer.">
+  <meta name="description" content="Write shaders in Common Lisp, build alongside agents in Luvcraft, draw McCLIM interfaces on the GPU and explore Luvland, a Wayland compositor.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Luv">
   <meta property="og:url" content="https://mbrock.github.io/luv/">
   <meta property="og:title" content="Luv — A GPU workshop for Common Lisp">
-  <meta property="og:description" content="Write shaders in Lisp, build alongside agents in a live voxel world and explore a Wayland compositor built on the same GPU layer.">
+  <meta property="og:description" content="Write shaders in Common Lisp, build alongside agents in Luvcraft, draw McCLIM interfaces on the GPU and explore Luvland, a Wayland compositor.">
   <meta property="og:image" content="https://mbrock.github.io/luv/home/share.jpg">
   <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
@@ -18,7 +18,7 @@
   <meta property="og:image:alt" content="Luv. A little wizard crosses a bridge lit by blue crystals at the gates of a voxel sanctuary.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Luv — A GPU workshop for Common Lisp">
-  <meta name="twitter:description" content="Write shaders in Lisp, build alongside agents in a live voxel world and explore a Wayland compositor built on the same GPU layer.">
+  <meta name="twitter:description" content="Write shaders in Common Lisp, build alongside agents in Luvcraft, draw McCLIM interfaces on the GPU and explore Luvland, a Wayland compositor.">
   <meta name="twitter:image" content="https://mbrock.github.io/luv/home/share.jpg">
   <meta name="twitter:image:alt" content="Luv. A little wizard crosses a bridge lit by blue crystals at the gates of a voxel sanctuary.">
   <meta name="theme-color" content="#211931">
@@ -33,6 +33,7 @@
       <a class="brand" href="#top"><img src="home/heart.svg" alt="">Luv</a>
       <a href="#luvcraft">Luvcraft</a>
       <a href="#gpu">GPU</a>
+      <a href="#mcclim">McCLIM</a>
       <a href="#luvland">Luvland</a>
       <a href="design.html">Wiki</a>
       <a class="github" href="https://github.com/mbrock/luv">GitHub ↗</a>
@@ -151,6 +152,54 @@
           <a class="more" href="hlsl-and-shaderc.html">Compiler notes →</a>
         </div>
       </div>
+    </section>
+
+    <section class="wrap pair reverse" id="mcclim">
+      <div class="copy">
+        <h2>McCLIM</h2>
+        <p class="lead">Luvcraft’s inventory is a Lisp application.</p>
+        <p><a href="https://mcclim.common-lisp.dev/">McCLIM</a> implements the Common Lisp Interface Manager. Luv’s GPU backend can draw the same pane in a desktop window, over the game or on a surface in the world.</p>
+        <p>Walk up to a panel and the letters stay sharp. Luv replays the pane’s drawing commands at the size you see on screen.</p>
+        <a class="more" href="clim-in-the-world.html#HN9MI5">How Luv draws a pane →</a>
+      </div>
+      <figure>
+        <div class="examples" aria-live="polite">
+          <div>
+            <a class="zoom" href="home/mcclim-inventory.webp">
+              <img loading="lazy" src="home/mcclim-inventory.webp" width="2000" height="1300"
+                   alt="The Materials pane shows a lantern among forty blocks, with its light level and glow on the right.">
+            </a>
+            <p>Press <kbd>I</kbd> for the <a href="source/mcclim/inventory.lisp.html">inventory</a>. Point at the lantern and press <kbd>3</kbd> to put it on the hotbar.</p>
+          </div>
+          <div hidden>
+            <a class="zoom" href="home/mcclim-lighting.webp">
+              <img loading="lazy" src="home/mcclim-lighting.webp" width="2000" height="1300"
+                   alt="A panel of lighting controls along the left edge of a mountain valley in Luvcraft.">
+            </a>
+            <p>Press <kbd>Enter</kbd> to open the <a href="source/mcclim/metabar.lisp.html">metabar</a>. Try adjusting the exposure or the sun shafts.</p>
+          </div>
+          <div hidden>
+            <a class="zoom" href="home/mcclim-gadgets.webp">
+              <img loading="lazy" src="home/mcclim-gadgets.webp" width="980" height="760"
+                   alt="McCLIM’s desktop gadget test with sliders, text fields, buttons and a drawing pane.">
+            </a>
+            <p>McCLIM’s gadget test runs in a desktop window through the same <a href="source/mcclim/port.lisp.html">GPU port</a>.</p>
+          </div>
+          <div hidden>
+            <a class="zoom" href="home/mcclim-paints.webp">
+              <img loading="lazy" src="home/mcclim-paints.webp" width="800" height="480"
+                   alt="One pastel checkerboard clipped to a rectangle, stretched into a rounded panel, masked and skewed.">
+            </a>
+            <p>The <a href="source/mcclim/gallery.lisp.html">paint gallery</a> clips, stretches, masks and skews a single checkerboard.</p>
+          </div>
+        </div>
+        <figcaption class="options" hidden>
+          <button aria-pressed="true">Inventory</button>
+          <button aria-pressed="false">Lighting</button>
+          <button aria-pressed="false">Gadgets</button>
+          <button aria-pressed="false">Paints</button>
+        </figcaption>
+      </figure>
     </section>
 
     <section class="wrap" id="luvland">

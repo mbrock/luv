@@ -73,6 +73,11 @@ switcher(".review", (button, i) => {
   image.alt = details[i]
 })
 
+const panes = document.querySelectorAll("#mcclim .examples > div")
+switcher("#mcclim", (_, i) => {
+  panes.forEach((pane, j) => { pane.hidden = i !== j })
+})
+
 const split = document.querySelector(".comparison input")
 split.oninput = () => {
   split.parentElement.style.setProperty("--split", split.value + "%")
