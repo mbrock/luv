@@ -242,3 +242,35 @@ body:has(dialog[open]) { overflow: hidden }
   .brand { font-size: 1.15rem }
   .button { padding-inline: .86em }
 }
+
+.shelf-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .7rem;
+  margin-bottom: 2rem;
+}
+.shelf-heading .more { margin: 0 }
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2rem 2%;
+}
+.shelf img {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  border-radius: .82rem;
+}
+.shelf img[src$="slug-text-proof.png"] {
+  object-fit: contain;
+  background: #0c2036;
+}
+.shelf h3 { font-size: 1.4rem; margin-top: .9em }
+.shelf p { opacity: .84; margin-top: .6em }
+.shelf a:hover { text-decoration: none }
+.shelf a:hover h3 { text-decoration: underline }
+@media (max-width: 760px) {
+  .shelf { grid-template-columns: 1fr }
+}
