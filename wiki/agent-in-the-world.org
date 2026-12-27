@@ -312,15 +312,18 @@ coordinate and value columns at the semantic boundary, plus a small lookup for
 counterfactual neighbour queries.  Its scene overlay uses the ordinary block
 mesh vertex product, atlas, material shader, depth and lighting vocabulary.
 Only the emission lane is raised, enough for the post stack to give the
-candidate a soft possible-world glow.  In focused conversation the same
-approval supplies a slowly orbiting camera pose, and the dialogue line offers
-=Ctrl-Y= approve, =Ctrl-N= deny, or prose plus Enter to steer.  What the player
-judges is therefore recognizably the finished result, not a wireframe bill of
-materials.
+candidate a soft possible-world glow.
 
-[[capture:Y7X7WK-construction-proposal-still.png]]
+In the Luft review, Fantus shows the four yellow wool blocks where they
+would go.  Press =Y= to build them, =N= to decline, or =Esc= to leave the
+decision for later.
 
-[[capture:Y7X7WK-construction-proposal-orbit.mp4]]
+[[file:home/fantus.webp]]
+
+Press =T= to ask for a change.  The preview stays in view while you type,
+so you can point out which end of the wall should be taller.
+
+[[file:home/talk.webp]]
 
 The first =Propose Block Box= primitive is intentionally additive and capped
 at 512 resident cells.  It refuses to replace an occupied cell, freezes air as
