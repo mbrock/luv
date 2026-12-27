@@ -144,7 +144,7 @@ Nothing here refers to anything.
     (true (search "<title>A test page</title>" html))
     (true (search "<body class=\"view view-reading\">" html))
     (true (search "<header class=library><div class=\"page-frame library-frame\">" html))
-    (true (search "<a class=\"door selected\" href=index.html><span class=door-title>Design</span>" html))
+    (true (search "<a class=\"door selected\" href=design.html><span class=door-title>Design</span>" html))
     (true (search "</header><div class=status>" html))
     (true (search "</main><footer class=site-footer>" html))
     (true (search "<section class=figure id=XYZ123>" html))
@@ -359,7 +359,7 @@ soft-wrapped in the Org source.  See [[file:other.org][Page Name]].
       (unwind-protect
            (progn
              (wiki:write-site site directory)
-             (true (probe-file (merge-pathnames "index.html" directory)))
+             (true (probe-file (merge-pathnames "design.html" directory)))
              (true (probe-file (merge-pathnames "pages.html" directory)))
              (true (probe-file (merge-pathnames "work.html" directory)))
              (true (probe-file (merge-pathnames "style.css" directory)))
@@ -382,7 +382,7 @@ soft-wrapped in the Org source.  See [[file:other.org][Page Name]].
     (unwind-protect
          (progn
            (wiki:publish-site site directory)
-           (dolist (pair '(("/" . "index.html")
+           (dolist (pair '(("/design.html" . "design.html")
                            ("/hello.txt" . "nested/hello.txt")))
              (let* ((response
                       (wiki:resource-response
@@ -394,6 +394,18 @@ soft-wrapped in the Org source.  See [[file:other.org][Page Name]].
                (true (string= dynamic-body static-body)))))
       (uiop:delete-directory-tree directory :validate t
                                             :if-does-not-exist :ignore))))
+
+(define-test project-home-and-design-have-distinct-routes
+  (let* ((site (wiki:make-site (list (page *page* "index"))
+                               :source-directory (asdf:system-source-directory :luv-wiki)))
+         (home (wiki:find-resource "/" site))
+         (design (wiki:find-resource "/design.html" site)))
+    (true (eq home (wiki:find-resource "/index.html" site)))
+    (true (string= "index.html" (wiki:resource-output-path home)))
+    (true (search "design.html" (uiop:read-file-string (wiki::resource-pathname home))))
+    (true (search "A test page" (wiki::resource-body design)))
+    (dolist (resource (wiki::home-resources (wiki::site-source-directory site)))
+      (true (probe-file (wiki::resource-pathname resource))))))
 
 (define-test dynamic-site-has-a-readiness-endpoint
   (let* ((site (wiki:make-site (list (page *page* "index"))))
@@ -413,7 +425,7 @@ soft-wrapped in the Org source.  See [[file:other.org][Page Name]].
   (let* ((site (wiki:make-site (list (page *page* "index"))))
          (application (wiki::wiki-clack-application site))
          (version (funcall application '(:request-method :get :path-info "/version")))
-         (page (funcall application '(:request-method :get :path-info "/")))
+         (page (funcall application '(:request-method :get :path-info "/design.html")))
          (javascript
            (funcall application '(:request-method :get :path-info "/admin/deploy.js"))))
     (true (= 200 (first version)))

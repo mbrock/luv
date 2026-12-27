@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Luv — A GPU workshop for Common Lisp</title>
+  <meta name="description" content="Explore Luv’s GPU abstraction layer, Lisp shader compiler, voxel worlds with programmable companions, and Wayland compositor.">
+  <meta name="theme-color" content="#211931">
+  <meta property="og:image" content="https://mbrock.github.io/luv/home/sanctuary.webp">
+  <link rel="icon" href="home/heart.svg">
+  <link rel="stylesheet" href="home/home.css">
+  <script defer src="home/home.js"></script>
+</head>
+<body>
+  <a class="skip" href="#luvcraft">Skip to content</a>
+  <header id="top">
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="#top"><img src="home/heart.svg" alt="">Luv</a>
+      <a href="#luvcraft">Luvcraft</a>
+      <a href="#gpu">GPU</a>
+      <a href="#luvland">Luvland</a>
+      <a href="design.html">Wiki</a>
+      <a class="github" href="https://github.com/mbrock/luv">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-label="Luv">
+      <img class="scene" fetchpriority="high" src="home/sanctuary.webp" width="2360" height="1240"
+           alt="A little wizard on a crystal-lit bridge, looking up at the sanctuary gates">
+      <div class="wrap">
+        <h1>Luv</h1>
+        <p>A GPU workshop for Common Lisp.<br>Change the world while it runs.</p>
+        <div class="actions">
+          <a class="button primary" href="#start">Get started <span>↓</span></a>
+          <a class="button" href="luft-demo.html">
+            <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true">
+              <path d="M1 1L13 8 1 15Z" fill="currentColor"/>
+            </svg>
+            Play Luft demo
+          </a>
+        </div>
+      </div>
+      <div class="gallery wrap" hidden>
+        <button class="caption" aria-label="View full screenshot" aria-haspopup="dialog">
+          <span aria-live="polite">Luft · Mountain sanctuary</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1 6V1h5m4 0h5v5m0 4v5h-5m-4 0H1v-5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+        </button>
+        <button class="arrow" aria-label="Previous scene">←</button>
+        <button class="arrow" aria-label="Next scene">→</button>
+      </div>
+    </section>
+
+    <section class="wrap pair" id="luvcraft">
+      <div class="copy">
+        <h2>Luvcraft</h2>
+        <p class="lead">Build a voxel world with AI companions.</p>
+        <p>Press <kbd>T</kbd> to talk to Fantus. Ask for a wall of yellow wool and the camera swings around to show the blocks in place. Say yes, ask for a change, or leave it for later.</p>
+        <a class="more" href="agent-in-the-world.html#Y7X7WK">How proposals work →</a>
+      </div>
+      <figure class="review">
+        <a class="zoom" href="home/fantus.webp">
+          <img width="1928" height="860" src="home/fantus.webp"
+               alt="Fantus proposes four yellow wool blocks. The review bar offers Yes, Talk, No and Later.">
+        </a>
+        <figcaption class="options" hidden>
+          <button aria-pressed="true" data-image="fantus">Fantus</button>
+          <button aria-pressed="false" data-image="talk">Ask for changes</button>
+          <button aria-pressed="false" data-image="gnome">Gnome</button>
+        </figcaption>
+      </figure>
+      <aside class="rivet">
+        <img src="luvcraft/companions/portraits/robot.png" width="78" height="78" alt="Rivet">
+        <p><strong>Rivet can hack the game.</strong> In solo play, the survey robot and the gnome can evaluate Common Lisp in the running game. Ask one to inspect a value or redefine a function, then try the change without leaving the game.</p>
+        <a class="more" href="https://github.com/mbrock/luv/blob/main/luvcraft/luft/agent-tools.lisp">Agent tools ↗</a>
+      </aside>
+    </section>
+
+    <section class="wrap pair reverse" id="luft">
+      <div class="copy">
+        <h2>Luft</h2>
+        <p class="lead">Watch the light catch an edge.</p>
+        <p>Luft draws the terrain in Luvcraft. Where blocks meet, it looks at the cells around each edge and corner to decide how the surfaces join. The vertex shader can change the bevel width without rebuilding the mesh.</p>
+        <p>In Luvcraft, press <kbd>Enter</kbd> and open <b>Geometry</b> to turn on terrain bevels.</p>
+        <a class="more" href="luft-star-atlas.html">Explore the geometry atlas →</a>
+      </div>
+      <figure>
+        <div class="comparison">
+          <img loading="lazy" src="home/bevel-3.webp" width="1580" height="1000" alt="The bridge railing with a three-eighths block bevel">
+          <img loading="lazy" src="home/bevel-0.webp" width="1580" height="1000" alt="The same railing with square edges">
+          <span class="divider" aria-hidden="true"></span>
+          <input type="range" min="0" max="100" value="44" aria-label="Percentage of picture showing square edges" hidden>
+        </div>
+        <figcaption><span>Square edges</span><span>⅜ block bevel</span></figcaption>
+      </figure>
+    </section>
+
+    <section class="dark" id="gpu">
+      <div class="wrap pair">
+        <div class="copy">
+          <h2>Luv on the GPU</h2>
+          <p class="lead">A small hardware abstraction layer in Common Lisp.</p>
+          <p>If you know wgpu, the parts will look familiar. Create a device, bind buffers and textures, record commands, then submit them to a queue. Luv brings those ideas to Lisp with native Vulkan and Metal 4 backends.</p>
+          <a class="more" href="gpu-architecture.html">Inside the HAL →</a>
+          <a class="more" href="source.html">Browse the source →</a>
+        </div>
+        <div class="compiler">
+          <div class="options" hidden>
+            <button aria-pressed="true">Lisp</button>
+            <button aria-pressed="false">MSL</button>
+            <button aria-pressed="false">HLSL</button>
+            <button aria-pressed="false">WGSL</button>
+          </div>
+          <pre><code><em>(base</em> (mix (swizzle horizon :rgb)
+           (swizzle zenith :rgb)
+           (smoothstep 0.0 0.8 height)))</code></pre>
+          <pre hidden><code><em>float3 base</em> = mix(
+  sky.horizon.rgb, sky.zenith.rgb,
+  smoothstep(0.0f, 0.8f, height));</code></pre>
+          <pre hidden><code><em>float3 base</em> = lerp(
+  sky.horizon.rgb, sky.zenith.rgb,
+  smoothstep(0.0f, 0.8f, height));</code></pre>
+          <pre hidden><code><em>let base: vec3&lt;f32&gt;</em> = mix(
+  sky.horizon.rgb, sky.zenith.rgb,
+  smoothstep(0.0f, 0.8f, height));</code></pre>
+          <div class="sky" aria-label="Sky shader preview" role="group">
+            <label hidden>Sun height <input type="range" min="0" max="100" value="28"></label>
+          </div>
+        </div>
+        <div class="shader-copy">
+          <h3>One shader, four targets</h3>
+          <p>The sky starts with a blend between two colours. Write that expression in Lisp and <code>luv-shaderc</code> checks the types and emits SPIR-V, Metal Shading Language, HLSL and WGSL. Redefine the shader in Lisp and see the next frame change.</p>
+          <p>Even <a href="https://mbrock.github.io/moppe/">Moppe</a>, a game written in C++, uses Luv to compile its shaders.</p>
+          <a class="more" href="https://github.com/mbrock/luv/blob/main/hal/shaderc/examples/sky.lisp">Read the sky shader ↗</a>
+          <a class="more" href="hlsl-and-shaderc.html">Compiler notes →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap" id="luvland">
+      <h2>Luvland</h2>
+      <div class="columns">
+        <p class="lead">A Wayland compositor in Lisp. The world is a strip of windows.</p>
+        <p>On Linux, launch programs side by side and glide between them with <kbd>Ctrl</kbd> <kbd>Alt</kbd> and the arrow keys. Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>O</kbd> to see the whole strip, then zoom back to pixel-for-pixel text.</p>
+      </div>
+      <a class="zoom" href="screenshots/luvland-overview.webp">
+        <img loading="lazy" src="screenshots/luvland-overview.webp" width="1600" height="400"
+             alt="Luvland overview with Vim, a shell and htop arranged on the window strip">
+      </a>
+      <a class="more" href="images/luvland-bar.png" id="bar">See the command bar →</a>
+      <a class="more" href="compositor.html">How windows get to the screen →</a>
+    </section>
+
+    <section class="wrap" id="start">
+      <h2>Get started</h2>
+      <p>Run a program from GitHub with <a href="https://nixos.org/download/">Nix</a> on Apple Silicon or Linux. Luvland runs on Linux only.</p>
+      <div class="commands">
+        <div><b>Luvcraft</b><code>nix run --accept-flake-config github:mbrock/luv</code></div>
+        <div><b>Luft</b><code>nix run --accept-flake-config github:mbrock/luv#luft</code></div>
+        <div><b>Luvland</b><code>nix run --accept-flake-config github:mbrock/luv#luvland</code></div>
+        <div><b>Shader compiler</b><code>nix run --accept-flake-config github:mbrock/luv#luv-shaderc -- --help</code></div>
+      </div>
+      <a class="more" href="https://github.com/mbrock/luv#develop-in-the-live-image">Work in the live image ↗</a>
+      <a class="more" href="pages.html">Browse the wiki →</a>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="home/heart.svg" alt="">Luv</a>
+    <a href="pages.html">All wiki pages</a>
+    <a href="https://github.com/mbrock/luv">GitHub ↗</a>
+    <a href="https://github.com/mbrock/luv/blob/main/LICENSE">CC0</a>
+  </footer>
+  <dialog aria-label="Screenshot">
+    <form method="dialog"><button class="arrow" aria-label="Close">×</button></form>
+    <img alt="">
+  </dialog>
+</body>
+</html>

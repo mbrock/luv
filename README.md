@@ -1,22 +1,22 @@
-# luv
+# [Luv](https://mbrock.github.io/luv/)
 
-![The Luft sanctuary in isometric view: a wizard crossing a crystal-lit bridge](screenshots/luft-sanctuary.webp)
+[![A wizard at the crystal-lit gates of the mountain sanctuary](wiki/home/sanctuary.webp)](https://mbrock.github.io/luv/)
 
-Luv is a graphics workshop written in Common Lisp. It draws with the GPU
-through its own small Vulkan and Metal 4 backends, has its own shader language,
-and runs inside a Lisp image that stays alive while you work on it: you can
-redefine a function, a class, or a shader and see the next frame change,
-without restarting anything.
+Luv is a GPU workshop for Common Lisp. Its hardware abstraction layer
+follows the shape of WebGPU, with native Vulkan and Metal 4 backends.
+Its shader compiler translates typed Lisp expressions to SPIR-V, MSL,
+HLSL and WGSL. Redefine a function, class or shader in the live Lisp image
+and see the next frame change.
 
-It isn't a general-purpose engine. It's a place to build graphics machinery
-that is small enough to read, poke at, and change while it runs, and three
-programs have grown up in it:
+- **Luvcraft** is a voxel game with companions who can build with you
+  and change the game while you play.
+- **Luft** is a terrain renderer and a playable experiment in bevelled
+  voxel geometry. Luvcraft uses it too.
+- **Luvland** is a Wayland compositor with a sliding strip of windows.
 
-- **Luvcraft**, a block world in the spirit of Minecraft, with terminals you
-  can build out of blocks and type into.
-- **Luft**, a second, more mathematical take on the block world, with carved,
-  bevelled terrain instead of textured cubes.
-- **Luvland**, a Wayland compositor: other programs open their windows in it.
+[Explore the workshop](https://mbrock.github.io/luv/) ·
+[Play the Luft browser demo](https://mbrock.github.io/luv/luft-demo.html) ·
+[Read the wiki](https://mbrock.github.io/luv/design.html)
 
 ## Try it with Nix
 
@@ -39,12 +39,14 @@ packaging status, see [downloadable builds](deploy/releases.md).
 
 ## Luvcraft
 
-![Morning in a generated Luvcraft meadow, the sun breaking through the trees](screenshots/luvcraft-meadow.webp)
+![Fantus proposes a wall of four yellow wool blocks](wiki/home/fantus.webp)
 
-Luvcraft is the original experiment, and the one most of the renderer grew
-out of. It has generated terrain, a day with a moving sun, shadows, fog, bloom
-and light shafts, blocks you can mine and place, simple physics, a world that
-is saved as you play, and a few inhabitants you can talk to.
+Ask a companion to build and you can review a proposal right in the world.
+Press `Y` to accept, `T` to discuss, `N` to decline or `Esc` to decide later.
+In solo play, the gnome and Rivet the survey robot can also evaluate Common
+Lisp in the running game. That gives them the authority of the game process.
+
+![Snow and mesa country in Luvcraft](wiki/home/mesa.webp)
 
 The ordinary game now runs on Luft's terrain renderer, with plain cube faces
 by default. Press `Enter` to open the metabar, expand **geometry**, and toggle
@@ -129,19 +131,14 @@ The same screens can play video, or come with you as a phone in your hand.
 
 ## Luft
 
-![First-person view from a mountainside over Luft's terraced valleys](screenshots/luft-overlook.webp)
-
-Luft starts the block world over. The world is still made of cells on a grid,
-but instead of drawing each block as a textured cube, Luft works out the actual
-surface of the solid shape and gives it rounded, bevelled edges and properly
-mitred corners. Cliffs read as carved stone and hills as terraces, and there
-are no textures at all: the colour comes from materials, sunlight, and the
-glow of torches and crystals.
-
 <p>
-<img src="screenshots/luft-canyon.webp" width="49%" alt="Walking down a sandy road between steep Luft cliffs">
-<img src="screenshots/luft-bridge.webp" width="49%" alt="The Luft traveller on the sanctuary bridge, in isometric view">
+<img src="wiki/home/bevel-0.webp" width="49%" alt="Square edges on the sanctuary bridge">
+<img src="wiki/home/bevel-3.webp" width="49%" alt="The same bridge with a three-eighths block bevel">
 </p>
+
+[Slide between the two views](https://mbrock.github.io/luv/#luft) to see
+how the railing meets the crystal. The vertex shader changes the bevel
+width on the same mesh.
 
 You can walk it in first person, or switch to an isometric view and click
 where the little traveller should go. You can fly, place and remove material,
@@ -313,15 +310,15 @@ make
 make luvland && ./build/luvland     # Linux
 ```
 
-`make help` lists the other build targets. Most pictures in this README come
-from camera recipes in the source; `scripts/captures list` shows them.
+`make help` lists the other build targets. Run `make wiki` to build the
+[homepage](wiki/index.html) and design notebook in `build/wiki/`.
 
 Luv uses Metal 4 natively on macOS and Vulkan everywhere else (Vulkan also
 works on macOS, for comparison).
 
 ## Explore
 
-- [The workshop wiki](https://mbrock.github.io/luv/) is the design notebook,
+- [The workshop wiki](https://mbrock.github.io/luv/design.html) is the design notebook,
   with a browsable, cross-linked view of the source.
 - [Luvcraft](wiki/block-world.org), [terminals in the world](wiki/world-terminal.org),
   [Luft](wiki/luft.org), and [Luvland](wiki/compositor.org) describe the

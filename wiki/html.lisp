@@ -104,8 +104,12 @@ leaving out the definitions of test systems."
 (defun find-figure (id &optional (site *site*))
   (and site (gethash id (site-figures site))))
 
+(defun org-page-name (name)
+  ;; Reserve index.html for the project home. Keep the existing Org and CLI names.
+  (if (string= name "index") "design.html" (concatenate 'string name ".html")))
+
 (defun site-page-name (document)
-  (concatenate 'string (document-name document) ".html"))
+  (org-page-name (document-name document)))
 
 (defvar *page-prefix* ""
   "The relative path from the page being rendered back to the site root,
@@ -346,7 +350,7 @@ repository points at the source on GitHub; anything else is unresolved."
   (let* ((path (link-path link))
          (org-p (and (> (length path) 4) (string= ".org" path :start2 (- (length path) 4)))))
     (cond ((and org-p (not (find #\/ path)))
-           (concatenate 'string *page-prefix* (subseq path 0 (- (length path) 4)) ".html"))
+           (concatenate 'string *page-prefix* (org-page-name (subseq path 0 (- (length path) 4)))))
           ((starts-with "../../" path) nil)
           ((starts-with "../" path)
            (concatenate 'string (site-source-url *site*) (subseq path 3)))
@@ -395,7 +399,7 @@ summary, and the form drawn as dexp boxes inside."
   "A bare [[target]] with no scheme is a wiki page name if a page exists."
   (let ((name (link-path link)))
     (when (and *site* (find name (site-documents *site*) :key #'document-name :test #'string=))
-      (concatenate 'string *page-prefix* name ".html"))))
+      (concatenate 'string *page-prefix* (org-page-name name)))))
 
 (defmethod render-html ((link link))
   (let* ((protocol (and (link-protocol link)
@@ -533,13 +537,13 @@ the last one the current page, its href ignored."
       (:header.library
        (:div.page-frame.library-frame
         (:div.library-heading
-         (:p.eyebrow "luv")
-         (:h1 (:a :href (href "index.html") "Workshop wiki")))
+         (:p.eyebrow (:a :href (href "index.html") "luv"))
+         (:h1 (:a :href (href "design.html") "Workshop wiki")))
         (:nav.doors
          (:a :class
              (if (member (view-kind view) '("page" "pages" "design") :test #'equal)
                  "door selected" "door")
-             :href (href "index.html") (:span.door-title "Design"))
+             :href (href "design.html") (:span.door-title "Design"))
          (:a :class (if (equal (view-kind view) "work") "door selected" "door")
              :href (href "work.html") (:span.door-title "Work"))
          (when (site-source-files (view-site view))
@@ -765,7 +769,7 @@ popovers when a mention is hovered or tapped."
                           :prefix "" :kind "design"
                           :crumbs (if (string= (document-name document) "index")
                                       (list (cons "Design" nil))
-                                      (list (cons "Design" "index.html")
+                                      (list (cons "Design" "design.html")
                                             (cons title nil)))))))
 
 (defun render-pages-page (site)
@@ -801,7 +805,7 @@ figure, work marks flagged; a dense table."
                          :href (figure-href (heading-id figure) :site site)
                          (render-heading-title figure))))))))))))
      :layout :workspace
-     :crumbs (list (cons "Design" "index.html") (cons "All pages" nil)))))
+     :crumbs (list (cons "Design" "design.html") (cons "All pages" nil)))))
 
 (defparameter *work-statuses*
   '(("NEXT" . "the current best small bets")

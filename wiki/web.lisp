@@ -49,8 +49,29 @@ Redefining NAME replaces its provider without disturbing provider order."
           ((member type '("jpg" "jpeg") :test #'string=) "image/jpeg")
           ((string= type "webp") "image/webp")
           ((string= type "svg") "image/svg+xml")
+          ((string= type "html") "text/html; charset=utf-8")
+          ((string= type "css") "text/css; charset=utf-8")
+          ((string= type "ttf") "font/ttf")
+          ((string= type "txt") "text/plain; charset=utf-8")
           ((string= type "js") "text/javascript; charset=utf-8")
           (t "application/octet-stream"))))
+
+(defun home-resources (root)
+  "Front page files and selected existing project assets, relative to ROOT."
+  (when (probe-file (merge-pathnames "wiki/index.html" root))
+    (loop for path in (append
+                       '("wiki/index.html"
+                         "fonts/DMSans-Regular.ttf" "fonts/DMSans-Bold.ttf"
+                         "fonts/LICENSE-DMSans.txt"
+                         "screenshots/luvland-overview.webp"
+                         "luvcraft/companions/portraits/robot.png")
+                       (loop for file in (uiop:directory-files
+                                          (merge-pathnames "wiki/home/" root))
+                             collect (concatenate 'string "wiki/home/" (file-namestring file))))
+          for output = (if (starts-with "wiki/" path) (subseq path 5) path)
+          collect (make-file-resource
+                   (concatenate 'string "/" output) output
+                   (pathname-content-type path) (merge-pathnames path root)))))
 
 (defun core-resources (site)
   (labels ((html (path output renderer)
@@ -91,6 +112,7 @@ Redefining NAME replaces its provider without disturbing provider order."
      (let ((root (source-root)))
        (when root
          (append
+          (home-resources (site-source-directory site))
           (let ((script (merge-pathnames "site.js" root)))
             (when (probe-file script)
               (list (make-file-resource "/site.js" "site.js"

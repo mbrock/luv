@@ -194,7 +194,7 @@ whose definitions may reference this page's figures."
           (arglists-file (asdf:component-system c))))
 
 (defmethod asdf:output-files ((o render-op) (c org-file))
-  (values (list (merge-pathnames (make-pathname :name (asdf:component-name c) :type "html")
+  (values (list (merge-pathnames (org-page-name (asdf:component-name c))
                                  (site-output-directory (asdf:component-system c))))
           t))
 
@@ -237,6 +237,7 @@ re-renders the site."
           (code-source-files)
           *figure-source-files*
           (arglists-file s)
+          (mapcar #'resource-pathname (home-resources (asdf:system-source-directory s)))
           (style-source-files)))
 
 (defmethod asdf:output-files ((o render-op) (s asdf:system))
