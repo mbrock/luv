@@ -360,7 +360,7 @@ from the head when it opened, or NIL for the watermark."))
           :host :join :port :player-id :name)))
 
 (defun play-from-launcher (&rest options &key fullscreen-p &allow-other-keys)
-  "Open Luvcraft, or bring the ordinary solo world forward if it is already open."
+  "Open Luvcraft, or bring the requested solo world forward if it is already open."
   (let* ((viewer render:*viewer*)
          (save (gethash viewer render::*viewer-world-saves*)))
     (cond
@@ -368,8 +368,12 @@ from the head when it opened, or NIL for the watermark."))
        (apply #'play options))
       ((and (null luvcraft:*session*) (typep viewer 'luvcraft-viewer)
             (null (world-session (viewer-world viewer)))
-            (null (alexandria:remove-from-plist options :fullscreen-p))
-            save (equal (render::viewer-world-save-pathname save) (luvcraft::default-luvcraft-world-pathname)))
+            (null (alexandria:remove-from-plist options :fullscreen-p :pathname :player-id :name))
+            save (equal (render::viewer-world-save-pathname save)
+                        (getf options :pathname (luvcraft::default-luvcraft-world-pathname)))
+            (let ((player (viewer-local-player viewer)))
+              (and (equal (player-id player) (getf options :player-id (default-player-identity)))
+                   (equal (player-name player) (getf options :name (default-player-name))))))
        (let ((canvas (render:viewer-canvas viewer)))
          (when (and fullscreen-p (not (luv:canvas-fullscreen-p canvas)))
            (luv:set-canvas-fullscreen canvas t))

@@ -1718,6 +1718,7 @@ peers ~:[none~;~:*~{~A~^, ~}~]; chunk hashes ~D equal, ~D different.~%"
   (format stream "standalone build/luvcraft process.~%~%")
   (format stream "Usage: ./sly play [luvcraft|luft|luvcraft-on-luft|wizard|luvland] [--fullscreen]|stop-playing|status|restart~%")
   (format stream "       play defaults to Luvcraft on Luft.~%")
+  (format stream "       play luvcraft --world FILE opens an existing save and writes changes back to it.~%")
   (format stream "       play luvcraft --host [--port N] [--seed N] opens the world to LAN guests (TCP/UDP 47475,~%")
   (format stream "         beacons on UDP 47474); play luvcraft --join HOST[:PORT] plays a host's world.~%")
   (format stream "         --name NAME and --player-id ID name the local player; two images on one Mac:~%")
@@ -2020,7 +2021,7 @@ peers ~:[none~;~:*~{~A~^, ~}~]; chunk hashes ~D equal, ~D different.~%"
     (evaluate code "CL-USER")))
 
 (defun parse-play-arguments (arguments)
-  "Return the play target, whether fullscreen, and the multiplayer options
+  "Return the play target, whether fullscreen, and the world and player options
 as a plist of PLAY keywords (Luvcraft on Luft only)."
   (let ((target :luvcraft)
         (target-specified-p nil)
@@ -2040,6 +2041,11 @@ as a plist of PLAY keywords (Luvcraft on Luft only)."
                     (setf (getf options :join) (value)))
                    ((string= argument "--port")
                     (setf (getf options :port) (parse-integer (value))))
+                   ((string= argument "--world")
+                    (let ((file (value)))
+                      (setf (getf options :pathname)
+                            (or (uiop:file-exists-p file)
+                                (error "World save not found: ~A" file)))))
                    ((string= argument "--seed")
                     (setf (getf options :seed) (parse-integer (value))))
                    ((string= argument "--name")
@@ -2059,7 +2065,9 @@ as a plist of PLAY keywords (Luvcraft on Luft only)."
                     (error "Unknown play target: ~A (expected luvcraft, luft, luvcraft-on-luft, wizard, or luvland)"
                            argument))))))
     (when (and options (not (member target '(:luvcraft :luvcraft-on-luft))))
-      (error "--host, --join, --port, --seed, --name, and --player-id are for Luvcraft on Luft"))
+      (error "--world, --host, --join, --port, --seed, --name, and --player-id are for Luvcraft on Luft"))
+    (when (and (getf options :pathname) (or (getf options :seed) (getf options :join)))
+      (error "--world cannot be combined with --seed or --join"))
     (when (and (getf options :host) (getf options :join))
       (error "play either hosts a world or joins one, not both"))
     (values target fullscreen-p options)))
@@ -2070,7 +2078,9 @@ as a plist of PLAY keywords (Luvcraft on Luft only)."
     (when (attach-only-p)
       (error "play owns the durable image; a standalone luvcraft is already playing"))
     (ensure-server :checkout-name (and (member target '(:luvcraft :luvcraft-on-luft))
-                                      (null options) (default-lisp-name)))
+                                      (or (null options) (and (getf options :pathname)
+                                                              (not (getf options :host))))
+                                      (default-lisp-name)))
     (when *managed-lisp*
       (format t "Opening ~A in Lisp ~A (~A).~%"
               (string-downcase (symbol-name target))
