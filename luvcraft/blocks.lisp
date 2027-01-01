@@ -481,7 +481,17 @@ holds is the FILM entity standing on it (#R7MAN5).  See luvcraft/tape.lisp."
    "A frosted basin that tosses flurries of snow into the air."
    :class 'spring-block-kind
    :face-tiles '(:top :snow :side :snow :bottom :slate)
-   :categories '(:building :decor) :display-color '(0.76 0.91 1.0)))
+   :categories '(:building :decor) :display-color '(0.76 0.91 1.0))
+  (*disco-lamp-block* :disco-lamp
+   "A black stage light with a travelling rainbow of LEDs."
+   :face-tiles '(:all :mosaic)
+   :categories '(:decor :luminous :colors) :display-color '(1.0 0.12 0.55)
+   :light-emission 15 :surface-emission 1.2)
+  (*disco-ball-block* :disco-ball
+   "A spinning globe of tiny silver mirrors with a hanging stem."
+   :face-tiles '(:all :crystal)
+   :categories '(:decor :luminous) :display-color '(0.55 0.86 1.0)
+   :light-emission 13 :surface-emission 0.8))
 
 (eval-when (:load-toplevel :execute)
   ;; ENSURE-BLOCK-KIND preserves identities across live redefinition, so

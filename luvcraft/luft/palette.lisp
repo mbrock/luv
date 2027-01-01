@@ -5,7 +5,7 @@
 ;;; tiles Luvcraft paints on those faces, so grass is green on top and dirt
 ;;; at the sides as it is in Luvcraft.  Light opacity, emission, and surface
 ;;; glow carry across; Luvcraft's single blocklight level becomes an RGB4
-;;; emission tinted by the kind's display colour.  Relief and normals are
+;;; emission in equal lanes except for the coloured disco fixtures.  Relief and normals are
 ;;; not carried; *BLOCK-SURFACES* chooses a shader relief field per kind.
 ;;; Keep the original hues: existing buildings are authored in this palette.
 ;;; Saved-house comparison: #5AYVR9.
@@ -64,10 +64,13 @@ Iron is neutral, not warmed; the dark family separates by hue and finish.")
                 (luvcraft::block-kind-display-color kind)))))
 
 (defun block-light-emission-rgb (kind)
-  "Carry the original scalar blocklight equally in all three RGB4 lanes.
+  "Keep legacy lights neutral and give the disco fixtures coloured spill.
 The game's shader applies the original warm response after squaring light;
 a crystal's blue surface must not turn white wool cyan."
-  (make-list 3 :initial-element (luvcraft::block-kind-light-emission kind)))
+  (case (luvcraft:block-kind-name kind)
+    (:disco-lamp '(15 5 12))
+    (:disco-ball '(6 11 13))
+    (otherwise (make-list 3 :initial-element (luvcraft::block-kind-light-emission kind)))))
 
 (defparameter *block-surfaces*
   ;; (relief strength roughness edge-wear . names); unnamed kinds are stone.
@@ -178,6 +181,7 @@ The kind's tone is the elements'; mortar has its own.")
 
 (defparameter *block-bodies*
   '((:barrel . :barrel) (:crate . :crate) (:tape . :reel) (:film . :reel)
+    (:disco-lamp . :disco-lamp) (:disco-ball . :disco-ball)
     (:terminal . :screen) (:urbit . :screen)
     (:fountain . :fountain) (:snow-fountain . :fountain) (:lava-spring . :lava-spring))
   "Block kinds drawn as fixture bodies rather than cubical surfaces.")

@@ -282,6 +282,20 @@ It runs corner to corner of the face's opening, standing OUTER out of it."
                    (lambda (z) (* -0.44 (- 0.92 z))))
   (emit-annulus data liquid 24 0.92 0.0 0.035 t))
 
+(defun emit-disco-lamp (data)
+  (emit-box data 10 '(0.01 0.01 0.0) '(0.99 0.99 0.09))
+  (emit-box data 14 '(0.04 0.04 0.09) '(0.96 0.96 0.99)))
+
+(defun emit-disco-ball (data)
+  ;; Longitude in U lets the shader rotate the mirrors around the stem.
+  (emit-box data 9 '(0.46 0.46 0.86) '(0.54 0.54 1.0))
+  (flet ((radius (z) (sqrt (max 0 (- (expt 0.44d0 2) (expt (- z 0.46d0) 2))))))
+    (dotimes (i 16)
+      (flet ((height (j) (- 0.46d0 (* 0.44d0 (cos (* pi (/ j 16)))))))
+        (emit-lathe-band data 15 32 (height i) (height (1+ i))
+                         #'radius (lambda (z) (/ (- 0.46d0 z) (max 0.00001 (radius z))))
+                         :u-function (lambda (segment side) (/ (+ segment side) 32)))))))
+
 (defun %make-fixture-body-vertex-data ()
   "Canonical triangles and each body's vertex range, indexed by body code."
   (let ((data (make-fixture-body-builder))
@@ -301,7 +315,9 @@ It runs corner to corner of the face's opening, standing OUTER out of it."
       (body (position :fountain luft.terrain::+material-bodies+)
             (lambda (data) (emit-basin data 12)))
       (body (position :lava-spring luft.terrain::+material-bodies+)
-            (lambda (data) (emit-basin data 13))))
+            (lambda (data) (emit-basin data 13)))
+      (body (position :disco-lamp luft.terrain::+material-bodies+) #'emit-disco-lamp)
+      (body (position :disco-ball luft.terrain::+material-bodies+) #'emit-disco-ball))
     (values (make-array (length data) :element-type 'single-float
                                       :initial-contents data)
             ranges)))

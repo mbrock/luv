@@ -203,6 +203,32 @@
                                                      (* time -7.0)
                                                      (* (swizzle local :x) 18.0))))))))))))
 
+(define-shader-function disco-tone (part local longitude time seed)
+  "LED lenses on a black panel, or rotating rows of mirror tiles."
+  (let* ((ball (> part 14.5))
+         (x (swizzle local :x)) (y (swizzle local :y)) (z (swizzle local :z))
+         (clock (+ time (* seed 6.28318)))
+         ;; Fit six complete lenses between the edges of each panel.
+         (face (if (> z 0.989)
+                   (/ (- (vec2 x y) (vec2 0.04 0.04)) 0.92)
+                   (vec2 (/ (- (if (> (abs (- x 0.5)) 0.459) y x) 0.04) 0.92)
+                         (/ (- z 0.09) 0.90))))
+         (uv (if ball (vec2 (- (* 20.0 longitude) (* clock 1.7)) (* z 11.0))
+                 (* face 6.0)))
+         (tile (floor uv))
+         (delta (- (fract uv) (vec2 0.5 0.5)))
+         (col (swizzle tile :x)) (row (swizzle tile :y))
+         (phase (+ (* clock 1.6) (* col 0.942478) (* row 0.73)))
+         (rgb (+ (vec3 0.5 0.5 0.5)
+                 (* 0.5 (cos (+ (vec3 phase phase phase) (vec3 0.0 4.18879 2.0944))))))
+         (hue (* rgb rgb))
+         (edge (max (abs (swizzle delta :x)) (abs (swizzle delta :y))))
+         (glint (smoothstep 0.89 1.0 (sin (+ (* col 2.199115) (* row 17.3) (* clock 2.2)))))
+         (mirror (* (- 1.0 (smoothstep 0.42 0.49 edge))
+                    (+ (* hue 0.48) (* (vec3 0.63 0.82 1.0) (+ 0.045 (* 1.6 glint))))))
+         (lens (- 1.0 (smoothstep 0.12 0.20 (dot delta delta)))))
+    (+ (vec3 0.004 0.005 0.009) (if ball mirror (* hue lens 1.25)))))
+
 (define-live-shader fixture-body-fragment-specification
     (:stage :fragment
      :inputs ((world-position :vec3 :location 0
@@ -237,11 +263,15 @@
          (part (swizzle part-info :x))
          (seed (swizzle part-info :y))
          (local (swizzle local-coordinates :xyz))
-         (tone (if (< part 6.5)
+         (finish (if (< part 6.5)
                    (fixture-part-tone part local (swizzle local-coordinates :w)
                                       normal seed side-tone top-tone)
                    (fixture-object-tone part local side-tone top-tone
                                         (swizzle atmosphere-parameters :x))))
+         (tone (if (> part 13.5)
+                   (disco-tone part local (swizzle local-coordinates :w)
+                               (swizzle atmosphere-parameters :x) seed)
+                   finish))
          ;; Where a body meets the ground its foot gathers shade.
          (contact (mix 0.55 1.0 (smoothstep 0.0 0.22 (swizzle local :z))))
          (metal (or (< (abs (- part 1.0)) 0.5) (< (abs (- part 9.0)) 0.5)))

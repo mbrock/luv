@@ -88,6 +88,16 @@ fields this game does not read.  A remote player's is the latest it sent.")
                                            :block block :quantity count)))
         (dolist (block (getf record :carried))
           (luvcraft:add-block-to-inventory inventory block)))
+    ;; Older saves predate some unlimited materials. Keep the saved order
+    ;; (especially the number row) and offer new materials at the end.
+    (when (getf record :inventory)
+      (dolist (block (luvcraft:placeable-block-kinds))
+        (unless (or (luvcraft:block-kind-carried-p block)
+                    (luvcraft:block-inventory-entry-for inventory block))
+          (setf (luvcraft:block-inventory-entries inventory)
+                (nconc (luvcraft:block-inventory-entries inventory)
+                       (list (make-instance 'luvcraft:block-inventory-entry
+                                            :block block :quantity nil)))))))
     inventory))
 
 (defun make-luvcraft-player (&key (id "local") (name id) resume

@@ -149,7 +149,11 @@
            (level (luvcraft::block-kind-light-emission block)))
       ;; Hue belongs to the old shader's warm response, not to the emitter's
       ;; display colour. Cyan crystal must illuminate white wool warmly.
-      (is equal (make-list 3 :initial-element level) (terrain::material-kind-light-emission kind))))
+      (is equal (case (luvcraft:block-kind-name block)
+                  (:disco-lamp '(15 5 12))
+                  (:disco-ball '(6 11 13))
+                  (otherwise (make-list 3 :initial-element level)))
+          (terrain::material-kind-light-emission kind))))
   (dolist (name '(:polished-stone :white-wool :black-wool :wood))
     (let ((block (luvcraft:block-kind-named name)))
       (is equalp (game::atlas-face-tone block :side) (game::block-face-tone block :side))))
@@ -556,12 +560,12 @@ Unlike SXHASH this freezes a portable, independently captured baseline."
         (terrain:world-source-tag source))))
 
 (define-test seed-121-source-and-chunk-hashes
-  ;; Original Linux chunk hash, with the source tag updated for the snow fountain palette. A change here
+  ;; Original Linux chunk hash, with the source tag updated for the disco fixtures. A change here
   ;; means the generator, palette, or hash changed: bump
   ;; +LUVCRAFT-GENERATOR-VERSION+ for a generator change and recapture, or,
   ;; on another platform, trace the disagreement (#RELI34).
   (let ((source (game:make-luvcraft-world-source :seed 121 :relief :alpine)))
-    (is string= "e26eba2e7491821d6621d0266046fd62" (terrain:world-source-tag source))
+    (is string= "7d99c7f8436b70db2e0301c54efc393a" (terrain:world-source-tag source))
     (is string= "531b4d83896da5b7c81603911042e182"
         (terrain:world-source-chunk-hash source (luft:chunk-key-at 1024 1024)))))
 

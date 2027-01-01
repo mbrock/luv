@@ -17,7 +17,8 @@
     "The laid patterns the star shader knows, in the order of their codes.
 From :SHELF on they are face-aware: a side face is laid differently from a
 top or bottom one.")
-  (defparameter +material-bodies+ '(:none :barrel :crate :reel :screen :fountain :lava-spring)
+  (defparameter +material-bodies+
+    '(:none :barrel :crate :reel :screen :fountain :lava-spring :disco-lamp :disco-ball)
     "The drawn fixture bodies the renderer knows, in the order of their codes."))
 
 (defclass material-kind ()

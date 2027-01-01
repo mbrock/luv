@@ -964,3 +964,16 @@ The player is format 1's RESUME, or a players-table RECORD."
                              (luv.shader:shader-object-name helper)))
                     msl)))
     (true (plusp (length (luv.spir-v:assemble-shader-specification fragment))))))
+
+(define-test disco-fixtures-join-an-older-inventory-after-the-hotbar
+  (let* ((bar (mapcar #'luvcraft:block-kind-named host::*starting-hotbar*))
+         (inventory (host::restore-inventory
+                     (list :inventory (loop for block in bar collect (list block nil))))))
+    (is equal bar (luvcraft:block-inventory-quickbar-blocks inventory))
+    (dolist (name '(:disco-lamp :disco-ball))
+      (let* ((block (luvcraft:block-kind-named name))
+             (entry (luvcraft:block-inventory-entry-for inventory block)))
+        (true entry)
+        (is eq nil (luvcraft:block-inventory-entry-quantity entry))
+        (is eq name (terrain:material-kind-body
+                     (terrain:material-placement-kind (game:block-placement block))))))))
